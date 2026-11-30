@@ -30,10 +30,10 @@ test('基础插话模式在异步 inbox 插入期间保留，并发请求不会�
   })
   assert.equal(rt.extraKeepForeground('current'), false)
   bot.extras = { messageMode: 'queue' }
-  await rt.extraSendPrompt({ sessionId: 'current', mode: 'steer' }, async request => assert.equal(request.mode, 'queue'))
+  await rt.extraSendPrompt({ sessionId: 'current', mode: 'steer' }, async request => assert.equal(request.mode, 'steer'))
 })
 
-test('目标不改写原消息交接方式，steer 设置自身保留当前前台', async () => {
+test('目标和旧 Bot 消息方式均不改写原消息交接方式', async () => {
   const bot = { id: 'bot', extras: { goal: { status: 'active' } } }
   const rt = { chatOwners: new Map([['current', 'bot']]), taskOwners: new Map(), groupOwners: new Map(),
     botOf: id => id === 'bot' ? bot : undefined, selfOf: () => 'bot' }
@@ -43,8 +43,8 @@ test('目标不改写原消息交接方式，steer 设置自身保留当前前�
   const request = { sessionId: 'current', mode: 'queue' }
   await rt.extraSendPrompt(request, async received => assert.equal(received, request))
   bot.extras.messageMode = 'steer'
-  assert.equal(rt.extraKeepForeground('current'), true)
-  await rt.extraSendPrompt(request, async received => assert.equal(received.mode, 'steer'))
+  assert.equal(rt.extraKeepForeground('current'), false)
+  await rt.extraSendPrompt(request, async received => assert.equal(received, request))
   bot.extras.messageMode = null
   assert.equal(rt.extraKeepForeground('current'), false)
 })
@@ -65,8 +65,10 @@ test('团队默认穿过原生 prompt 和前台交接，群聊、后台与内部
     await rt.extraSendPrompt(request, async delivered => assert.equal(delivered, request))
   }
   bot.extras = { messageMode: 'queue' }
+  await rt.extraSendPrompt({ sessionId: 'current', mode: 'steer' }, async request => assert.equal(request.mode, 'steer'))
+  rt.state.extras.defaults.messageMode = 'queue'
+  bot.extras.messageMode = 'steer'
   await rt.extraSendPrompt({ sessionId: 'current', mode: 'steer' }, async request => assert.equal(request.mode, 'queue'))
-  bot.extras.messageMode = null
   rt.state.extras.defaults.messageMode = null
   assert.equal(rt.extraKeepForeground('current'), false)
   await rt.extraSendPrompt({ sessionId: 'current', mode: 'steer' }, async request => assert.equal(request.mode, 'steer'))

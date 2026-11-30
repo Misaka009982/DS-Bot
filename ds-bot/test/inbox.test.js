@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { openHost, team } from './inbox-team.js'
 
@@ -74,6 +76,35 @@ test('a settled item leaves the inbox; a new one is announced once, and not the 
   await rt.save()
   await rt.save()
   assert.deepEqual(added, ['connector:con-2'])
+})
+
+test('旧 AUTH 和换段后的认证错误在当前私聊成功后离开收件箱并保存恢复', async t => {
+  for (const source of [{}, { sessionId: 'coder', turn: 9, seq: 200 }]) {
+    const initial = team()
+    initial.bots.coder.blocked = { code: 'AUTH', provider: 'service', at: 50, ...source }
+    const { ctx, rt, call } = openHost(t, initial)
+    await rt.load()
+    const bot = rt.botOf('coder')
+    const sessionId = rt.chatOf(bot.id)
+    const session = { id: sessionId, requestHeader: () => ({ config: { provider: 'service', model: 'model' } }) }
+    let seq = 0
+    const emit = async (type, data) => {
+      const event = { type, seq: ++seq, time: Date.now(), data }
+      for (const listener of ctx.listeners.get('session/event') ?? []) await listener(session, event)
+    }
+    assert.equal(rt.inboxView().items.some(item => item.id === 'blocked:coder'), true)
+    await emit('turn/start', { turn: 1 })
+    assert.equal(rt.inboxView().items.some(item => item.id === 'blocked:coder'), true)
+    await emit('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await rt.save({ required: true })
+    const snapshot = (await call('state')).value
+    assert.equal(snapshot.inbox.items.some(item => item.id === 'blocked:coder'), false)
+    assert.equal(snapshot.bots.find(entry => entry.id === bot.id).blocked, undefined)
+    assert.equal(snapshot.bots.find(entry => entry.id === bot.id).recovery.sessionId, sessionId)
+    const stored = JSON.parse(readFileSync(join(rt.home, 'state.json'), 'utf8'))
+    assert.equal(stored.bots.coder.blocked, undefined)
+    assert.equal(stored.bots.coder.recovery.sessionId, sessionId)
+  }
 })
 
 test('an approval waits in the inbox until it is answered; a DSH Agent one is not a Bot\'s', async (t) => {

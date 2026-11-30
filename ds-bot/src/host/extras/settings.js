@@ -2,10 +2,11 @@ const MODES = new Set(['queue', 'steer'])
 const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
 const refused = message => ({ code: 'bot/refused', message, details: {} })
 
-export function cleanBotExtras(value) {
+function cleanSettings(value, allowMessageMode) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('Extra settings must be an object')
   const out = {}
   for (const key of Object.keys(value)) {
+    if (key === 'messageMode' && !allowMessageMode) throw invalid('Bot 单独消息发送方式已移除，请在通用 → 基础设置。')
     if (key !== 'messageMode' && key !== 'autoArchive') throw invalid('Unknown extra setting')
   }
   if (Object.hasOwn(value, 'messageMode')) {
@@ -20,15 +21,16 @@ export function cleanBotExtras(value) {
   return out
 }
 
+export const cleanBotExtras = value => cleanSettings(value, false)
+
 export function cleanDefaults(value) {
-  const out = cleanBotExtras(value)
+  const out = cleanSettings(value, true)
   if (Object.keys(out).length === 0 || Object.hasOwn(out, 'autoArchive') && typeof out.autoArchive !== 'boolean') throw invalid('Choose a default message mode or archive state')
   return out
 }
 
-export function messageMode(settings, requested, defaults) {
+export function messageMode(requested, defaults) {
   if (requested !== undefined && requested !== null && !MODES.has(requested)) throw invalid('Choose queue or steer')
-  if (MODES.has(settings?.messageMode)) return settings.messageMode
   if (MODES.has(defaults?.messageMode)) return defaults.messageMode
   return MODES.has(requested) ? requested : 'queue'
 }

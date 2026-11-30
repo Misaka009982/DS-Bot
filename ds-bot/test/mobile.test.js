@@ -587,26 +587,32 @@ test('a phone stages photos one by one, then send puts them in one message with 
   await stop()
 })
 
-test('插话模式经过设置和发送接口保留，不再强制进入队列', async t => {
-  const { call, ctx, sent, stop } = start()
+test('统一消息方式贯通设置和发送接口，旧 Bot 覆盖不再生效或回传', async t => {
+  const { call, ctx, rt, sent, stop } = start()
   t.after(stop)
   const { chief } = await team(call)
-  assert.equal((await call('extra-bot-set', { id: chief, messageMode: 'steer' })).ok, true)
-  await call('send', { sessionId: chief, text: '现在插话', mode: 'queue' })
+  const bot = rt.botOf(chief)
+  bot.extras = { messageMode: 'queue', autoArchive: false }
+  assert.equal((await call('extra-bot-set', { id: chief, messageMode: 'steer' })).error.code, 'bot/invalid')
+  await call('send', { sessionId: chief, text: '使用输入框插话方式', mode: 'steer' })
   assert.equal(sent.at(-1).prompt.mode, 'steer')
-  await ctx.sessionController.prompt({ sessionId: chief, mode: 'queue', content: [{ type: 'text', text: '原生输入框' }] })
+  await ctx.sessionController.prompt({ sessionId: chief, mode: 'steer', content: [{ type: 'text', text: '原生输入框' }] })
   assert.equal(sent.at(-1).prompt.mode, 'steer')
-  await call('extra-bot-set', { id: chief, messageMode: 'inherit' })
-  await call('send', { sessionId: chief, text: '跟随基础插话设置', mode: 'steer' })
-  assert.equal(sent.at(-1).prompt.mode, 'steer')
+  const projected = (await call('state', {})).value.bots.find(entry => entry.id === chief).extras
+  assert.deepEqual(projected, { autoArchive: false })
+  assert.equal(bot.extras.messageMode, 'queue', '读取状态不改写持久配置')
   assert.equal((await call('extra-defaults-set', { messageMode: 'steer', autoArchive: true })).ok, true)
-  await call('send', { sessionId: chief, text: '跟随团队默认', mode: 'queue' })
+  await call('send', { sessionId: chief, text: '使用统一默认', mode: 'queue' })
   assert.equal(sent.at(-1).prompt.mode, 'steer')
-  await ctx.sessionController.prompt({ sessionId: chief, mode: 'queue', content: [{ type: 'text', text: '原生输入跟随团队默认' }] })
+  await ctx.sessionController.prompt({ sessionId: chief, mode: 'queue', content: [{ type: 'text', text: '原生输入使用统一默认' }] })
   assert.equal(sent.at(-1).prompt.mode, 'steer')
   assert.deepEqual((await call('state', {})).value.extras.defaults, { schema: 1, messageMode: 'steer', autoArchive: true })
-  await call('extra-bot-set', { id: chief, messageMode: 'queue' })
+  bot.extras.messageMode = 'steer'
+  await call('extra-defaults-set', { messageMode: 'queue' })
   await call('send', { sessionId: chief, text: '等当前回合', mode: 'steer' })
+  assert.equal(sent.at(-1).prompt.mode, 'queue')
+  await call('extra-defaults-set', { messageMode: 'inherit' })
+  await call('send', { sessionId: chief, text: '使用输入框队列方式', mode: 'queue' })
   assert.equal(sent.at(-1).prompt.mode, 'queue')
 })
 

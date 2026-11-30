@@ -888,7 +888,7 @@ export function install(rt) {
     })
   }
 
-  // 新阻塞记录会话和事件来源，只有同一来源的后续成功才能证明恢复。
+  // 阻塞属于稳定 Bot；来源序号防止旧事件误清，换段和旧记录用新的当前私聊成功确认恢复。
   // 密钥、登录或模型的显式变更仍沿用原有清理入口；不记录错误正文。
   const blockBot = (id, session, failure, turn, seq) => {
     const bot = rt.botOf(rt.selfOf(id))
@@ -905,13 +905,26 @@ export function install(rt) {
     void rt.save().catch(() => {})
     return true
   }
-  const unblockBot = (botId, id, session, turn, seq, watched) => {
+  const unblockBot = (botId, id, session, turn, event, watched, started) => {
     const bot = rt.botOf(botId); const blocked = bot?.blocked
     const provider = session?.requestHeader?.()?.config?.provider ?? splitRef(bot?.appliedModel)?.provider
-    if (!blocked || !watched || blocked.sessionId !== id || !Number.isSafeInteger(blocked.turn) || !Number.isSafeInteger(blocked.seq)
-      || !Number.isSafeInteger(turn) || turn < blocked.turn || !Number.isSafeInteger(seq) || seq <= blocked.seq
+    if (!blocked || !watched || started?.blocked !== blocked || !Number.isSafeInteger(turn) || turn < 0
+      || !Number.isSafeInteger(started.seq) || started.seq < 0 || !Number.isSafeInteger(event.seq) || event.seq <= started.seq
+      || event.data?.turn !== undefined && event.data.turn !== turn
       || blocked.provider !== undefined && provider !== blocked.provider) return
-    bot.recovery = { schema: 1, sessionId: id, failedTurn: blocked.turn, failedSeq: blocked.seq, completedTurn: turn, completedSeq: seq, at: Date.now() }
+    const sameSession = blocked.sessionId === id
+    if (sameSession && (Number.isSafeInteger(blocked.turn) && turn < blocked.turn
+      || Number.isSafeInteger(blocked.seq) && started.seq <= blocked.seq)) return
+    const exactSource = sameSession && Number.isSafeInteger(blocked.turn) && Number.isSafeInteger(blocked.seq)
+    if (!exactSource && (rt.chatOf?.(botId) !== id || rt.groupOwners.has(id) || rt.taskOwners?.has(id)
+      || event.data?.reason?.kind !== 'completed')) return
+    bot.recovery = {
+      schema: 1, sessionId: id,
+      ...(typeof blocked.sessionId === 'string' && !sameSession ? { failedSessionId: blocked.sessionId } : {}),
+      ...(Number.isSafeInteger(blocked.turn) ? { failedTurn: blocked.turn } : {}),
+      ...(Number.isSafeInteger(blocked.seq) ? { failedSeq: blocked.seq } : {}),
+      completedTurn: turn, completedSeq: event.seq, at: Date.now(),
+    }
     delete bot.blocked
     void rt.save().catch(() => {})
   }
@@ -1211,6 +1224,8 @@ export function install(rt) {
         if (rt.readOnly?.() === undefined) void rt.retryModel?.(rt.selfOf?.(id))
         setActivity(id, 'thinking')
         entry.turn = event.data.turn
+        const blocked = rt.botOf(rt.selfOf(id))?.blocked
+        entry.recoveryStart = blocked == null ? undefined : { blocked, seq: event.seq }
         recordTurn(id, event.data?.turn)
         entry.since = event.time ?? Date.now()
         entry.texts = []
@@ -1574,6 +1589,8 @@ export function install(rt) {
         const overflowFailure = entry.overflowFailure === true
         const watched = entry.turn !== undefined
         const turn = entry.turn
+        const recoveryStart = entry.recoveryStart
+        entry.recoveryStart = undefined
         const since = entry.since
         entry.turn = undefined
         entry.info = undefined
@@ -1660,7 +1677,7 @@ export function install(rt) {
           clearRunawayGuard(id)
           rt.clearAutoSwitchChain?.(id)
           forgetFailure(id, turn, watched)
-          unblockBot(rt.selfOf(id), id, session, turn, event.seq, watched)
+          unblockBot(rt.selfOf(id), id, session, turn, event, watched, recoveryStart)
           const rawReply = texts.join('\n\n').trim()
           const explicitPassOnly = workToolCount === 0 && rawReply !== '' && (/^\s*[[【(（]\s*pass\s*[\]】)）]|^\s*pass\s*[.。!！]?\s*$/i.test(rawReply))
           if (groupOwner !== undefined && info?.resumed === true) rt.blockTasks?.(groupOwner.roomId, groupOwner.botId, { cause: 'restarted' }, since)

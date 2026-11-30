@@ -8,12 +8,11 @@ const failure = (code, message) => Object.assign(new Error(message), { code })
 export function install(rt) {
   let writing = Promise.resolve()
   let authorizationPending = false
-  const modeChanges = new Set()
+  let modeChangePending = false
   rt.extraAuthorizationPending = () => authorizationPending
-  rt.extraGoalModePending = botId => modeChanges.has(botId)
-  const pauseForMode = (bot, settings, defaults) => {
-    if (messageMode(settings, undefined, defaults) === 'steer') return undefined
-    modeChanges.add(bot.id)
+  rt.extraGoalModePending = () => modeChangePending
+  const pauseForMode = (bot, defaults) => {
+    if (messageMode(undefined, defaults) === 'steer') return undefined
     return rt.extraPauseGoal?.(bot.id, '私聊目标仅支持 steer；请设为 steer 后手动恢复目标。')
   }
   rt.extraSettings = (endpoint, body, check = () => {}) => {
@@ -29,14 +28,9 @@ export function install(rt) {
         const bot = typeof id === 'string' ? rt.botOf(id) : undefined
         if (bot === undefined) throw failure('bot/not-found', 'Unknown Bot')
         const patch = cleanBotExtras(input)
-        if (Object.hasOwn(patch, 'messageMode')) {
-          // 先冻结旧续跑再改模式；快速切回 steer 也不会复活旧目标消息。
-          await pauseForMode(bot, { ...record(bot.extras), ...patch }, rt.state.extras?.defaults)
-          checkWrite()
-          if (rt.botOf(id) !== bot) throw failure('bot/not-found', 'Unknown Bot')
-        }
         const previous = bot.extras
         const next = { ...record(previous), ...patch }
+        delete next.messageMode
         bot.extras = next
         try { await rt.save({ required: true }) } catch (error) {
           if (bot.extras === next) {
@@ -51,7 +45,9 @@ export function install(rt) {
         const patch = cleanDefaults(body)
         if (Object.hasOwn(patch, 'messageMode')) {
           const defaults = { ...record(rt.state.extras?.defaults), ...patch }
-          await Promise.all(Object.values(rt.state.bots ?? {}).map(bot => pauseForMode(bot, bot.extras, defaults)))
+          modeChangePending = messageMode(undefined, defaults) !== messageMode(undefined, rt.state.extras?.defaults)
+          // 先冻结所有目标再保存统一方式；切回 steer 仍须手动恢复。
+          await Promise.all(Object.values(rt.state.bots ?? {}).map(bot => pauseForMode(bot, defaults)))
           checkWrite()
         }
         const previous = rt.state.extras
@@ -109,7 +105,7 @@ export function install(rt) {
         throw error
       } finally { authorizationPending = false }
       return rt.extraView()
-    }).finally(() => modeChanges.clear())
+    }).finally(() => { modeChangePending = false })
     writing = run.catch(() => {})
     return run
   }

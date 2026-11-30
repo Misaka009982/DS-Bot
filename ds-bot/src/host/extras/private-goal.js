@@ -42,7 +42,7 @@ export function install(rt) {
     const bot = rt.botOf(rt.selfOf(id))
     return bot && rt.chatOf(bot.id) === id && !rt.groupOwners.has(id) && !rt.taskOwners.has(id) ? bot : undefined
   }
-  const steer = bot => messageMode(bot?.extras, undefined, rt.state.extras?.defaults) === 'steer' && rt.extraGoalModePending?.(bot?.id) !== true
+  const steer = bot => messageMode(undefined, rt.state.extras?.defaults) === 'steer' && rt.extraGoalModePending?.(bot?.id) !== true
   const active = bot => !stopped && goalOf(bot)?.status === 'active' && goalOf(bot).activation === activation && !held.has(bot.id) && steer(bot)
   const checkWrite = () => {
     if (stopped) throw failure('bot/refused', '插件已卸载。')

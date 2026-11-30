@@ -17,7 +17,7 @@ export function DefaultExtras({ roster, actions, run, Row, Switch }) {
   }
   const disabled = busy || Boolean(roster.readOnly)
   return [
-    h(Row, { key: 'message-default', label: text('Default message delivery'), hint: text('Applies to Bots that follow basic settings. Individual Bot choices take priority.'), stack: true },
+    h(Row, { key: 'message-default', label: text('Default message delivery'), hint: text('Applies to all Bots. Use DSH default to follow the composer mode, including Enter while running.'), stack: true },
       h('select', { className: 'bt-input', value: defaults.messageMode, disabled, 'aria-label': text('Default message delivery'), onChange: event => save({ messageMode: event.target.value }) },
         [['inherit', 'Use DSH default'], ['queue', 'Queue — wait for the turn'], ['steer', 'Steer — join the current turn']].map(([id, label]) => h('option', { key: id, value: id }, text(label))))),
     h(Row, { key: 'archive-default', label: text('Archive inactive sessions by default'), hint: text('Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.') },
@@ -33,18 +33,11 @@ export function BotExtras({ bot, roster, actions, run, Card, Row, Switch }) {
     setBusy(true)
     void run(actions.extraSetBot(bot.id, patch)).finally(() => setBusy(false))
   }
-  const mode = bot.extras?.messageMode ?? 'inherit'
   const defaults = roster.extras.defaults?.schema === 1 ? roster.extras.defaults : undefined
-  const archive = bot.extras?.autoArchive ?? (defaults ? defaults.autoArchive === true : mode === 'queue')
+  const archive = bot.extras?.autoArchive ?? (defaults?.autoArchive === true)
   const archiveMode = typeof bot.extras?.autoArchive === 'boolean' ? bot.extras.autoArchive ? 'on' : 'off' : 'inherit'
-  const modeLabel = defaults?.messageMode === 'queue' ? 'Queue — wait for the turn' : defaults?.messageMode === 'steer' ? 'Steer — join the current turn' : 'Use DSH default'
-  const followMode = defaults ? text('Follow basic settings ({value})', { value: text(modeLabel) }) : text('Follow basic settings')
   const disabled = busy || Boolean(roster.readOnly)
   return h(Card, { title: text('Extra settings') },
-    h(Row, { label: text('Message delivery'), hint: text('Applies to new messages. Steer is read at the next safe model/tool boundary; no ↑ click is needed.'), stack: true },
-      h('select', { className: 'bt-input', value: mode, disabled, 'aria-label': text('Message delivery'), onChange: event => save({ messageMode: event.target.value }) },
-        h('option', { value: 'inherit' }, followMode),
-        [['queue', 'Queue — wait for the turn'], ['steer', 'Steer — join the current turn']].map(([id, label]) => h('option', { key: id, value: id }, text(label))))),
     h(Row, { label: text('Archive inactive sessions'), hint: text('Only ended background sessions and earlier parts inactive for over 24 hours. Keeps history; skips queues, approvals and running work.'), stack: Boolean(defaults) },
       defaults ? h('select', { className: 'bt-input', value: archiveMode, disabled, 'aria-label': text('Archive inactive sessions'),
         onChange: event => save({ autoArchive: event.target.value === 'inherit' ? null : event.target.value === 'on' }) },

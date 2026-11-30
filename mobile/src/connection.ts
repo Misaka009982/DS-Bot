@@ -28,7 +28,7 @@ export interface Bot {
   role?: string
   // The DSH permission preset the Bot runs with; unset runs on the default one.
   permission?: string
-  extras?: { messageMode?: 'queue' | 'steer' | null; autoArchive?: boolean | null }
+  extras?: { autoArchive?: boolean | null }
   // A credential or balance failure that stops the Bot until the user fixes it (turns.js).
   blocked?: { code: string; status?: number; provider?: string; at?: number }
   // The newest turn failure per part, cleared once a later turn succeeds (turns.js).

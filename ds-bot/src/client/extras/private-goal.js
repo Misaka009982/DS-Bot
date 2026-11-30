@@ -12,7 +12,7 @@ export function PrivateGoal({ bot, roster, actions, run, Card }) {
   if (roster.extras?.privateGoal?.schema !== 1 || typeof actions.extraGoalControl !== 'function') return null
   const goal = bot.extras?.goal
   const live = goal && !['complete', 'stopped'].includes(goal.status)
-  const canRun = bot.extras?.messageMode === 'steer' || !['queue', 'steer'].includes(bot.extras?.messageMode) && roster.extras?.defaults?.messageMode === 'steer'
+  const canRun = roster.extras?.defaults?.messageMode === 'steer'
   const disabled = busy || Boolean(roster.readOnly)
   const submit = (action, patch = {}) => {
     if (saving.current || roster.readOnly || ['start', 'resume'].includes(action) && !canRun) return
@@ -31,8 +31,8 @@ export function PrivateGoal({ bot, roster, actions, run, Card }) {
     h('textarea', { className: 'bt-input bt-bs-area', value, maxLength: 4000, disabled, 'aria-label': label, onChange: event => onChange(event.target.value) }))
   return h(Card, { title: '私聊目标模式' },
     h('div', { className: 'bt-set-row bt-bs-row' }, h('span', { className: 'bt-set-hint' },
-      '仅在消息发送方式为 steer 时启用，包括跟随基础设置的 steer。设定目标和验收标准后，阶段汇报会继续推进；审批、问题卡片、后台工作或错误会等待。切换 queue 或 DSH 默认后暂停，切回 steer 需手动恢复。暂停／终止只停止后续自动推进，当前轮次可用聊天停止按钮结束。')),
-    !canRun ? h('p', { className: 'bt-set-hint', role: 'status' }, '请先将消息发送方式设为 steer，或跟随基础设置中的 steer，才能启动或恢复目标。') : null,
+      '仅在通用 → 基础的默认消息发送方式为 steer 时启用。设定目标和验收标准后，阶段汇报会继续推进；审批、问题卡片、后台工作或错误会等待。切换 queue 或 DSH 默认后暂停，切回 steer 需手动恢复。暂停／终止只停止后续自动推进，当前轮次可用聊天停止按钮结束。')),
+    !canRun ? h('p', { className: 'bt-set-hint', role: 'status' }, '请先在通用 → 基础将默认消息发送方式设为 steer，才能启动或恢复目标。') : null,
     goal ? h('div', { className: 'bt-set-row bt-bs-row bt-bs-stack', role: 'status' },
       h('strong', null, labels[goal.status] ?? goal.status),
       h('span', { style: { whiteSpace: 'pre-wrap' } }, goal.objective),

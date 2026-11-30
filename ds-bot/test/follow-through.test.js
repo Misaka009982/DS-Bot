@@ -482,6 +482,7 @@ test('a finished turn leaves nothing to pick up and writes zero inflight.json', 
 
 test('升级恢复不会为旧目标自动回合合成普通续跑提示', async t => {
   const state = seed()
+  state.extras = { defaults: { messageMode: 'steer' } }
   state.bots.b.extras = { messageMode: 'steer', goal: { schema: 1, id: 'old-goal', status: 'active', activation: 'old-process',
     objective: '保存报告', acceptance: '内容已核验', revision: 1 } }
   const home = freshHome(t, state)
@@ -491,6 +492,7 @@ test('升级恢复不会为旧目标自动回合合成普通续跑提示', async
   const host = await start(home)
   await host.rt.extraGoalTick()
   assert.equal(host.rt.extraGoalView(host.rt.botOf('b')).status, 'paused')
+  assert.match(host.rt.extraGoalView(host.rt.botOf('b')).reason, /重启/)
   assert.equal(host.agentOf('b').calls.length, 0)
   assert.equal(existsSync(join(home, 'inflight.json.migrated')), true)
 })

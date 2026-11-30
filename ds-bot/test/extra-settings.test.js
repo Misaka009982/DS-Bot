@@ -2,22 +2,23 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { autoArchive, cleanBotExtras, cleanDefaults, messageMode, remotePermissionError } from '../src/host/extras/settings.js'
 
-test('每 Bot 的模式覆盖默认值，未设置时保留基础插话模式', () => {
-  assert.equal(messageMode({ messageMode: 'steer' }, 'queue'), 'steer')
-  assert.equal(messageMode({ messageMode: 'queue' }, 'steer'), 'queue')
-  assert.equal(messageMode({}, 'steer'), 'steer')
-  assert.equal(messageMode({}, undefined), 'queue')
-  assert.deepEqual(cleanBotExtras({ messageMode: 'inherit', autoArchive: false }), { messageMode: null, autoArchive: false })
-  assert.throws(() => cleanBotExtras({ messageMode: 'execute' }))
+test('Bot 只保存归档设置，旧消息方式写入明确拒绝', () => {
+  assert.equal(messageMode('steer'), 'steer')
+  assert.equal(messageMode(undefined), 'queue')
+  assert.deepEqual(cleanBotExtras({ autoArchive: false }), { autoArchive: false })
+  for (const mode of ['queue', 'steer', 'inherit', null, 'execute']) {
+    assert.throws(() => cleanBotExtras({ messageMode: mode }), { code: 'bot/invalid' })
+  }
   assert.throws(() => cleanBotExtras({ autoArchive: 'yes' }))
 })
 
-test('团队默认独立控制发送与归档，Bot 覆盖优先且能恢复跟随', () => {
+test('消息统一使用团队默认或输入框模式，归档仍可单独覆盖', () => {
   const defaults = { messageMode: 'steer', autoArchive: true }
-  assert.equal(messageMode({}, 'queue', defaults), 'steer')
-  assert.equal(messageMode({ messageMode: null }, undefined, defaults), 'steer')
-  assert.equal(messageMode({ messageMode: 'queue' }, 'steer', defaults), 'queue')
-  assert.equal(messageMode({}, 'steer', { messageMode: null }), 'steer')
+  assert.equal(messageMode('queue', defaults), 'steer')
+  assert.equal(messageMode(undefined, defaults), 'steer')
+  assert.equal(messageMode('steer', { messageMode: 'queue' }), 'queue')
+  assert.equal(messageMode('steer', { messageMode: null }), 'steer')
+  assert.throws(() => messageMode('execute', defaults), { code: 'bot/invalid' })
   assert.equal(autoArchive({}, defaults), true)
   assert.equal(autoArchive({ autoArchive: false }, defaults), false)
   assert.equal(autoArchive({ autoArchive: null }, defaults), true)

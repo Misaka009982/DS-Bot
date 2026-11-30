@@ -53,7 +53,14 @@ export function install(rt) {
     ? rt.botOf(sessionId) ?? rt.botOf(rt.selfOf(sessionId)) : undefined
   rt.extraMessageMode = (sessionId, requested) => {
     const bot = botFor(sessionId)
-    return messageMode(bot?.extras, requested, bot === undefined ? undefined : rt.state.extras?.defaults)
+    return messageMode(requested, bot === undefined ? undefined : rt.state.extras?.defaults)
+  }
+  rt.extraBotView = bot => {
+    const extras = { ...bot.extras }
+    // 旧客户端也只看到统一方式，避免废弃覆盖影响目标模式和设置显示。
+    delete extras.messageMode
+    if (extras.goal) extras.goal = rt.extraGoalView(bot)
+    return extras
   }
   rt.extraFullMessagesAllowed = device => rt.extraAuthorizationPending?.() !== true && fullMessagesAllowed(rt.state.extras, device)
   rt.extraLearningApprovalAllowed = device => rt.extraAuthorizationPending?.() !== true && learningApprovalAllowed(rt.state.extras, device)

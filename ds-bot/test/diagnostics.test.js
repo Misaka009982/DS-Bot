@@ -236,6 +236,8 @@ function turnsHost() {
     chatOwners: new Map(),
     botOf: id => rt.bots[id],
     selfOf: id => id,
+    chatOf: id => rt.bots[id]?.sessionId ?? id,
+    taskOwners: new Map(),
     save: async () => {},
     deliver: async (args) => { delivered.push(args) },
     noteFailure: entry => noted.push(entry),
@@ -244,8 +246,11 @@ function turnsHost() {
     userWrote() {},
   }
   installTurns(rt)
-  let seq = 0
-  const emit = (id, type, data, session) => listener(session ?? { id }, { type, seq: ++seq, data })
+  const sequences = new Map()
+  const emit = (id, type, data, session, seq = (sequences.get(id) ?? 0) + 1) => {
+    sequences.set(id, seq)
+    return listener(session ?? { id }, { type, seq, data })
+  }
   return { rt, emit, delivered, noted }
 }
 
@@ -326,7 +331,7 @@ test('a failure only the user can fix blocks its Bot with the facts, never the m
   assert.equal(rt.bots.b.recovery.failedTurn, 2)
   assert.equal(rt.bots.b.recovery.completedTurn, 6)
 })
-test('其他会话、重放的旧完成和无关联旧阻塞不误清当前故障', () => {
+test('其他会话和重放的旧完成不误清当前故障，旧阻塞需新的当前私聊成功', () => {
   const { rt, emit } = turnsHost()
   rt.selfOf = id => ['b', 'old-b'].includes(id) ? 'b' : id
   emit('b', 'turn/start', { turn: 4 })
@@ -339,9 +344,84 @@ test('其他会话、重放的旧完成和无关联旧阻塞不误清当前故�
   assert.equal(rt.bots.b.blocked, blocked)
   assert.ok(rt.bots.b.failures.b)
   rt.bots.b.blocked = { code: 'AUTH', at: 1 }
-  emit('b', 'turn/start', { turn: 6 })
-  emit('b', 'turn/end', { turn: 6, reason: { kind: 'completed' } })
+  emit('b', 'turn/end', { turn: 5, reason: { kind: 'completed' } })
   assert.deepEqual(rt.bots.b.blocked, { code: 'AUTH', at: 1 })
+  emit('b', 'turn/start', { turn: 6 })
+  assert.ok(rt.bots.b.blocked, '开始运行本身不是恢复证据')
+  emit('b', 'turn/end', { turn: 6, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, undefined)
+  assert.equal(rt.bots.b.recovery.completedTurn, 6)
+  assert.equal(Object.hasOwn(rt.bots.b.recovery, 'failedSeq'), false, '旧记录没有序号时不补造')
+})
+
+test('认证失败后换段，当前私聊同提供方成功清除旧阻塞，跨会话不比较序号', () => {
+  const { rt, emit } = turnsHost()
+  rt.selfOf = id => ['b', 'b-next'].includes(id) ? 'b' : id
+  rt.bots.b.appliedModel = 'service/model'
+  emit('b', 'turn/start', { turn: 40 }, undefined, 800)
+  emit('b', 'turn/end', { turn: 40, reason: { kind: 'error', error: { code: 'AUTH' } } })
+  const blocked = rt.bots.b.blocked
+  rt.bots.b.sessionId = 'b-next'
+  assert.equal(rt.bots.b.blocked, blocked, '仅换段不能证明恢复')
+  emit('b-next', 'turn/start', { turn: 1 })
+  emit('b-next', 'turn/end', { turn: 1, reason: { kind: 'yielded' } })
+  assert.equal(rt.bots.b.blocked, blocked, '新会话仅让出执行不能证明认证恢复')
+  emit('b-next', 'turn/start', { turn: 2 })
+  emit('b-next', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, undefined)
+  assert.equal(rt.bots.b.recovery.failedSessionId, 'b')
+  assert.equal(rt.bots.b.recovery.sessionId, 'b-next')
+  assert.equal(rt.bots.b.recovery.failedSeq, 801)
+  assert.equal(rt.bots.b.recovery.completedSeq, 4)
+})
+
+test('缺部分来源字段的旧 AUTH 仍可恢复，取消和失败不清理', () => {
+  for (const facts of [{}, { sessionId: 'b' }, { sessionId: 'b', turn: 1 }, { sessionId: 'b', seq: 0 }]) {
+    const { rt, emit } = turnsHost()
+    const blocked = rt.bots.b.blocked = { code: 'AUTH', provider: 'service', at: 1, ...facts }
+    rt.bots.b.appliedModel = 'service/model'
+    emit('b', 'turn/start', { turn: 2 })
+    emit('b', 'turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+    assert.equal(rt.bots.b.blocked, blocked)
+    emit('b', 'turn/start', { turn: 3 })
+    emit('b', 'turn/end', { turn: 3, reason: failed })
+    assert.equal(rt.bots.b.blocked, blocked)
+    emit('b', 'turn/start', { turn: 4 })
+    emit('b', 'turn/end', { turn: 4, reason: { kind: 'completed' } })
+    assert.equal(rt.bots.b.blocked, undefined)
+  }
+})
+
+test('当前轮开始后产生的新认证故障、旧回放和后台成功不能消除旧阻塞', () => {
+  const { rt, emit } = turnsHost()
+  rt.selfOf = id => ['b', 'b-group', 'b-task'].includes(id) ? 'b' : id
+  rt.groupOwners.set('b-group', { botId: 'b', roomId: 'r' })
+  rt.taskOwners.set('b-task', { botId: 'b', taskId: 'task' })
+  const legacy = rt.bots.b.blocked = { code: 'AUTH', at: 1 }
+  emit('b-task', 'turn/start', { turn: 1 })
+  emit('b-task', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, legacy)
+  emit('b', 'turn/start', { turn: 2 })
+  emit('b-group', 'turn/start', { turn: 1 })
+  emit('b-group', 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'AUTH' } } })
+  const newer = rt.bots.b.blocked
+  assert.notEqual(newer, legacy)
+  emit('b', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, newer, '开始前的快照不能清除较新故障')
+  emit('b', 'turn/start', { turn: 3 })
+  emit('b', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, newer, '迟到的旧轮结算不能借当前轮清理')
+  emit('b', 'turn/start', { turn: 4 })
+  emit('b', 'turn/end', { turn: 4, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, undefined)
+})
+
+test('同会话倒序日志不能靠重新观察开始事件清除新故障', () => {
+  const { rt, emit } = turnsHost()
+  const blocked = rt.bots.b.blocked = { code: 'AUTH', sessionId: 'b', turn: 4, seq: 100, at: 1 }
+  emit('b', 'turn/start', { turn: 4 }, undefined, 90)
+  emit('b', 'turn/end', { turn: 4, reason: { kind: 'completed' } }, undefined, 101)
+  assert.equal(rt.bots.b.blocked, blocked)
 })
 
 test('a greeting a key, a sign-in or a balance stopped is held again; one that failed otherwise is not', () => {

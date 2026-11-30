@@ -98,20 +98,24 @@ test('通用基础总能显示团队默认入口，旧服务器隐藏且保存�
   assert.deepEqual(plain(ui.requests.at(-1)), ['defaults', { autoArchive: false }])
 })
 
-test('Bot 发送方式和归档可分别跟随默认或显式覆盖，不把显示的有效值写成覆盖', async () => {
+test('Bot 不再显示消息方式，归档仍可跟随默认或单独覆盖', async () => {
   const ui = component('BotExtras')
   let selects = nodes(ui.render(), 'select')
-  assert.equal(selects.length, 2)
-  assert.deepEqual(selects.map(select => select.props.value), ['inherit', 'inherit'])
+  assert.equal(selects.length, 1)
+  assert.deepEqual(selects.map(select => select.props.value), ['inherit'])
   assert.equal(ui.requests.length, 0)
   ui.bot.extras = { messageMode: 'queue', autoArchive: false }
   selects = nodes(ui.render(), 'select')
-  assert.deepEqual(selects.map(select => select.props.value), ['queue', 'off'])
-  selects[1].props.onChange({ target: { value: 'inherit' } })
+  assert.deepEqual(selects.map(select => select.props.value), ['off'])
+  selects[0].props.onChange({ target: { value: 'inherit' } })
   await Promise.all(ui.runs)
   assert.deepEqual(plain(ui.requests), [['bot', { autoArchive: null }]])
   const old = component('BotExtras', { supported: false })
-  assert.equal(nodes(old.render(), 'switch').length, 1)
+  old.bot.extras = { messageMode: 'queue' }
+  assert.equal(nodes(old.render(), 'select').length, 0)
+  assert.equal(nodes(old.render(), 'switch')[0].props.on, false)
+  const mobile = readFileSync(new URL('../../mobile/src/extras/settings.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(mobile, /messageMode/)
 })
 
 test('只读禁止修改，保存失败保留服务器原默认并可再次操作', async () => {

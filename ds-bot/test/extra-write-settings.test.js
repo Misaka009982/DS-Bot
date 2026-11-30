@@ -22,7 +22,7 @@ test('设置持久化失败时回退，不留下临时授权或模式', async ()
   rt.save = async () => { throw new Error('disk unavailable') }
   await assert.rejects(rt.extraSettings('phone-extra-set', { remotePermissions: true }))
   assert.equal(rt.state.extras, undefined)
-  await assert.rejects(rt.extraSettings('extra-bot-set', { id: 'bot', messageMode: 'steer' }))
+  await assert.rejects(rt.extraSettings('extra-bot-set', { id: 'bot', autoArchive: true }), /disk unavailable/)
   assert.equal(bot.extras, undefined)
 })
 
@@ -43,8 +43,10 @@ test('团队默认只合并合法字段，保存失败回退且不改 Bot 独立
   await assert.rejects(rt.extraSettings('extra-defaults-set', { autoArchive: false }))
   assert.equal(rt.state.extras, previous)
   rt.save = async () => {}
-  await rt.extraSettings('extra-bot-set', { id: 'bot', messageMode: 'inherit', autoArchive: 'inherit' })
-  assert.deepEqual(bot.extras, { messageMode: null, autoArchive: null })
+  await assert.rejects(rt.extraSettings('extra-bot-set', { id: 'bot', messageMode: 'steer', autoArchive: true }), { code: 'bot/invalid' })
+  assert.deepEqual(bot.extras, { messageMode: 'queue', autoArchive: false })
+  await rt.extraSettings('extra-bot-set', { id: 'bot', autoArchive: 'inherit' })
+  assert.deepEqual(bot.extras, { autoArchive: null })
   rt.readOnly = () => '只读宿主'
   await assert.rejects(rt.extraSettings('extra-defaults-set', { autoArchive: false }), { code: 'bot/read-only' })
 })

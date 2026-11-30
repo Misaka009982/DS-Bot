@@ -926,7 +926,8 @@ test('主 Bot 的新会话回执明确报告定时交接未完成，不再重复
 
 test('私聊目标贯通真实端点、轮次结算、状态投影和停止链路', async t => {
   const host = await start(); t.after(host.stop)
-  assert.equal((await host.call('extra-bot-set', { id: 'b', messageMode: 'steer' })).ok, true)
+  host.rt.botOf('b').extras = { messageMode: 'queue' }
+  assert.equal((await host.call('extra-defaults-set', { messageMode: 'steer' })).ok, true)
   const response = await host.call('extra-goal-control', { botId: 'b', sessionId: 'b', action: 'start', objective: '完成报告', acceptance: '报告已核验' })
   assert.equal(response.ok, true)
   const goalId = response.value.id
@@ -944,7 +945,9 @@ test('私聊目标贯通真实端点、轮次结算、状态投影和停止链�
   assert.equal(wakes().length, 2)
   const snapshot = (await host.call('state', {})).value
   assert.equal(snapshot.extras.privateGoal.schema, 1)
-  const goal = snapshot.bots.find(bot => bot.id === 'b').extras.goal
+  const extras = snapshot.bots.find(bot => bot.id === 'b').extras
+  assert.equal(Object.hasOwn(extras, 'messageMode'), false)
+  const goal = extras.goal
   assert.equal(goal.id, goalId); assert.equal(goal.status, 'active')
   assert.equal(goal.activation, undefined); assert.equal(goal.runId, undefined)
   assert.equal((await host.call('stop-chat', { botId: 'b' })).value, true)
@@ -973,7 +976,7 @@ test('目标端点拒绝 queue 与未配置模式，基础 steer 切换后必须
 
 test('手动新建私聊时保留目标和证据并暂停，不在新会话自动重放', async t => {
   const host = await start(); t.after(host.stop)
-  assert.equal((await host.call('extra-bot-set', { id: 'b', messageMode: 'steer' })).ok, true)
+  assert.equal((await host.call('extra-defaults-set', { messageMode: 'steer' })).ok, true)
   const response = await host.call('extra-goal-control', { botId: 'b', sessionId: 'b', action: 'start', objective: '完成报告', acceptance: '报告已核验' })
   assert.equal(response.ok, true)
   const initial = response.value

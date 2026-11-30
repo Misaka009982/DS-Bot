@@ -35,7 +35,7 @@ function setup(t, saved) {
   }
   ctx.sessions = { flush: async () => {} }
   const rt = {
-    ctx, state: { bots: { b: bot, other }, questions: {}, views: {}, works: {}, switching: {} },
+    ctx, state: { bots: { b: bot, other }, extras: { defaults: { messageMode: 'steer' } }, questions: {}, views: {}, works: {}, switching: {} },
     live: new Map(), groupOwners: new Map([['group', { botId: 'b' }]]), taskOwners: new Map([['task', { botId: 'b' }]]),
     load: async () => {}, save: async () => { if (failSave) throw new Error('磁盘写入失败') }, readOnly: () => readonly,
     botOf: id => rt.state.bots[id], selfOf: id => owners.get(id), chatOf: id => rt.state.bots[id]?.sessionId,
@@ -72,17 +72,16 @@ function setup(t, saved) {
     approval: value => { approval = value }, jobs: value => { jobs = value } }
 }
 
-test('目标只允许显式或继承的 steer，queue 覆盖全局 steer，DSH 默认不推定为 steer', async t => {
+test('目标只允许统一基础 steer，旧 Bot 显式方式不再覆盖', async t => {
   for (const mode of [undefined, null, 'inherit', 'queue']) {
-    const s = setup(t); s.bot.extras.messageMode = mode
+    const s = setup(t); s.rt.state.extras.defaults.messageMode = mode
     await assert.rejects(s.start(), { code: 'bot/refused' })
     assert.equal(s.goal(), null)
     await s.rt.extraGoalTick(); assert.equal(s.sent.length, 0)
   }
-  const s = setup(t); s.bot.extras.messageMode = null
-  s.rt.state.extras = { defaults: { messageMode: 'steer' } }
+  const s = setup(t); s.bot.extras.messageMode = 'queue'
   await s.start(); await s.rt.extraGoalTick(); assert.equal(s.sent.length, 1)
-  await s.control('pause'); s.bot.extras.messageMode = 'queue'
+  await s.control('pause'); s.rt.state.extras.defaults.messageMode = 'queue'
   await assert.rejects(s.control('resume'), { code: 'bot/refused' })
   assert.equal(s.goal().status, 'paused')
 })
@@ -92,23 +91,21 @@ test('切到 queue 立即暂停并清除目标消息，切回 steer 不自行恢
   const old = s.sent[0].message
   const user = { id: 'user', source: { kind: 'user' } }
   s.agents.get('s').inbox.nextTurn.push(user)
-  await s.rt.extraSettings('extra-bot-set', { id: 'b', messageMode: 'queue' })
+  await s.rt.extraSettings('extra-defaults-set', { messageMode: 'queue' })
   assert.equal(s.goal().status, 'paused'); assert.deepEqual(s.agents.get('s').inbox.nextTurn, [user])
   assert.equal(s.rt.extraGoalRejectStep({ agent: s.agents.get('s'), messages: [old] }), true)
-  await s.rt.extraSettings('extra-bot-set', { id: 'b', messageMode: 'steer' })
+  await s.rt.extraSettings('extra-defaults-set', { messageMode: 'steer' })
   await s.rt.extraGoalTick(); assert.equal(s.goal().status, 'paused'); assert.equal(s.sent.length, 1)
 })
 
-test('基础设置离开 steer 只暂停跟随者，Bot 显式 steer 继续可用', async t => {
-  const inherited = setup(t); inherited.bot.extras.messageMode = null
-  await inherited.rt.extraSettings('extra-defaults-set', { messageMode: 'steer' })
-  await inherited.start()
-  await inherited.rt.extraSettings('extra-defaults-set', { messageMode: 'queue' })
-  assert.equal(inherited.goal().status, 'paused')
-  const explicit = setup(t); await explicit.start()
-  await explicit.rt.extraSettings('extra-defaults-set', { messageMode: 'queue' })
-  assert.equal(explicit.goal().status, 'active')
-  await explicit.rt.extraGoalTick(); assert.equal(explicit.sent.length, 1)
+test('基础设置离开 steer 时所有目标暂停，旧 Bot steer 不能保留续跑', async t => {
+  for (const mode of [null, 'queue', 'steer']) {
+    const s = setup(t); s.bot.extras.messageMode = mode
+    await s.start()
+    await s.rt.extraSettings('extra-defaults-set', { messageMode: 'queue' })
+    assert.equal(s.goal().status, 'paused')
+    await s.rt.extraGoalTick(); assert.equal(s.sent.length, 0)
+  }
 })
 
 test('解析 Agent 期间切换模式阻止迟到续跑，落盘失败仍保持冻结', async t => {
@@ -118,18 +115,18 @@ test('解析 Agent 期间切换模式阻止迟到续跑，落盘失败仍保持�
   const wait = new Promise(resolve => { release = resolve })
   s.resolve(async () => { entered(); await wait })
   const tick = s.rt.extraGoalTick(); await inside
-  const change = s.rt.extraSettings('extra-bot-set', { id: 'b', messageMode: 'queue' })
+  const change = s.rt.extraSettings('extra-defaults-set', { messageMode: 'queue' })
   await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
   release(); await tick; await change
   assert.equal(s.sent.length, 0); assert.equal(s.goal().status, 'paused')
   const failed = setup(t); await failed.start(); failed.failSave(true)
-  await assert.rejects(failed.rt.extraSettings('extra-bot-set', { id: 'b', messageMode: 'queue' }), /磁盘写入失败/)
+  await assert.rejects(failed.rt.extraSettings('extra-defaults-set', { messageMode: 'queue' }), /磁盘写入失败/)
   await failed.rt.extraGoalTick(); assert.equal(failed.sent.length, 0)
 })
 
-test('基础方式切换等待保存期间，其他跟随 Bot 不能并发启动新目标', async t => {
-  const s = setup(t); s.bot.extras.messageMode = null
-  s.rt.state.extras = { defaults: { messageMode: 'steer' } }
+test('基础方式切换等待保存期间，旧 Bot steer 也不能并发启动新目标', async t => {
+  const s = setup(t)
+  s.rt.botOf('other').extras = { messageMode: 'steer' }
   await s.start()
   let release, entered
   const inside = new Promise(resolve => { entered = resolve })
@@ -144,8 +141,26 @@ test('基础方式切换等待保存期间，其他跟随 Bot 不能并发启动
   assert.equal(s.goal().status, 'paused')
 })
 
+test('统一 steer 保存失败前不能借内存新值启动目标，失败后恢复原方式', async t => {
+  const s = setup(t)
+  s.rt.state.extras.defaults.messageMode = 'queue'
+  let release, entered
+  const inside = new Promise(resolve => { entered = resolve })
+  const wait = new Promise(resolve => { release = resolve })
+  s.rt.save = async () => { entered(); await wait; throw new Error('磁盘写入失败') }
+  const change = s.rt.extraSettings('extra-defaults-set', { messageMode: 'steer' })
+  const failed = assert.rejects(change, /磁盘写入失败/)
+  await inside
+  await assert.rejects(s.start(), { code: 'bot/refused' })
+  assert.equal(s.goal(), null)
+  release(); await failed
+  assert.equal(s.rt.state.extras.defaults.messageMode, 'queue')
+  assert.equal(s.rt.extraGoalModePending(), false)
+  await s.rt.extraGoalTick(); assert.equal(s.sent.length, 0)
+})
+
 test('运行时发现非 steer 的遗留 active 目标会暂停，不写进展或投递续跑', async t => {
-  const s = setup(t); await s.start(); s.bot.extras.messageMode = 'queue'
+  const s = setup(t); await s.start(); s.rt.state.extras.defaults.messageMode = 'queue'
   assert.equal(s.goal().status, 'paused')
   await assert.rejects(s.update('progress', { progress: '进展', evidence: '证据' }), { code: 'bot/refused' })
   await s.rt.extraGoalTick()

@@ -1,6 +1,10 @@
 # DS-Bot 正式版增补
 
-本分支以 DS-Bot **0.4.3** 的固定提交 `5a9dc8d3dc9e2dc22679a97e7028476ace62640c` 为基线。增补版本 `1.4.0`，npm 安装包版本 `0.4.3-addons.1`。不跟随 `dev` 或滚动 `main`，不修改 DSH。
+本分支以 DS-Bot **0.4.3** 的固定提交 `5a9dc8d3dc9e2dc22679a97e7028476ace62640c` 为基线。增补版本 `1.4.1`，npm 安装包版本 `0.4.3-addons.2`。不跟随 `dev` 或滚动 `main`，不修改 DSH。
+
+**1.4.1 消息设置：** 移除 Bot 单独消息发送方式，所有 Bot 统一使用通用基础默认；基础选“使用 DSH 默认值”时才按输入框及“运行中按 Enter”选择发送。旧 Bot 方式不再生效；单独归档与私聊目标入口保留。此前仅在 Bot 中设为 steer 的目标，需先在通用基础将默认方式设为 steer，再手动恢复。
+
+**1.4.1 认证恢复：** 当前私聊正常完成后，可以清除换段前或旧格式的认证阻塞，收件箱不再永久显示过时的 AUTH；取消、旧结算和新故障仍受保护，历史错误保留。升级后需要观察同一提供方的新一轮正常完成；仅更新插件或开始运行不清除错误。
 
 **1.4.0 发布范围：** 同步 v0.4.3 的协作数据库／重启恢复、共享客户端、设置／模型管理、运行中 Enter 方式、工作区及附件预览改进。增补设置动作和实时授权迁入上游 `team-core`，群聊接入迁入 `chat-transcript.js`；保留默认收起的工具记录和仅有效 `steer` 的私聊目标。目标续跑、新建会话及归档读取真实协作数据库中的等待和未读结果，不跨过未完成工作。设备授权在只读窗口不可修改，远程附件继续遵循上游前台审批归属。上游原有模块与锁文件保留，详细差异及验证见 [integration.md](integration.md) 和 [verification.md](verification.md)。
 
@@ -16,7 +20,7 @@
 
 ## 私聊目标模式（1.2.0）
 
-当前源码新增 **Bot 设置 → 私聊目标模式**：消息方式必须为 `steer`（Bot 单独设置或跟随基础 `steer`），填写目标与验收标准后显式启动，阶段汇报结束一轮后继续推进；切到 `queue`／DSH 默认时保留并暂停，切回 `steer` 后手动恢复。暂停、阻塞、停止和重启均保留明确状态。目标跟随正常会话换段，模型需通过 `bot_goal` 记录进展与完成证据。支持命令装饰的 DSH 中，私聊裸 `/goal` 可打开该设置。详细规则见 [private-goal.md](private-goal.md)。
+当前源码新增 **Bot 设置 → 私聊目标模式**：消息方式必须在通用基础统一设为 `steer`，填写目标与验收标准后显式启动，阶段汇报结束一轮后继续推进；切到 `queue`／DSH 默认时保留并暂停，切回 `steer` 后手动恢复。暂停、阻塞、停止和重启均保留明确状态。目标跟随正常会话换段，模型需通过 `bot_goal` 记录进展与完成证据。支持命令装饰的 DSH 中，私聊裸 `/goal` 可打开该设置。详细规则见 [private-goal.md](private-goal.md)。
 
 此功能从 1.2.0 提供，旧版 `addons-v0.3.10-1.1.0` 附件不包含；升级需安装新包。
 
@@ -32,8 +36,8 @@
 
 | 位置 | 增补 |
 | --- | --- |
-| 电脑／网页 → 通用 → 基础 | 统一设置默认消息发送方式（DSH 默认、`queue` 或 `steer`）和默认归档过期会话；不批量覆盖 Bot 的独立值 |
-| 电脑／手机 → Bot 设置 → 增补设置 | 每 Bot 选择跟随基础设置、`queue` 或 `steer`；显式插话自动送入当前工作，不再手点队列 `↑` |
+| 电脑／网页 → 通用 → 基础 | 统一设置所有 Bot 的默认消息发送方式（DSH 默认、`queue` 或 `steer`）和默认归档过期会话 |
+| 电脑／手机 → Bot 设置 → 增补设置 | 仅保留归档设置，消息方式统一由通用基础和输入框选择 |
 | 电脑／网页 → Bot 设置 → Manage（管理）→ 新建会话 | 确认后创建干净 Session，保留长期记忆和 Bot 设置，旧聊天仍可查看 |
 | 主 Bot → `pause_bot`／`new_bot_session` | 确认目标模型停下后，以绑定回执新建干净私聊；普通 Bot 默认不可见，不自动重发任务 |
 | 同一增补设置 | 自动归档可跟随基础设置、单独开启或关闭；团队初始默认关闭，与消息发送方式独立 |
@@ -108,11 +112,11 @@ Bot 身份、长期记忆、角色指令、模型、权限、工作目录及增�
 
 无需 npm 账号、npm Token 或 `npm publish`。`release-addons.yml` 使用已有依赖与 `npm pack` 生成：
 
-- `ds-bot-0.4.3-addons.1.tgz`
+- `ds-bot-0.4.3-addons.2.tgz`
 - `SHA256SUMS-addons.txt`
 - `BUILD-INFO-addons.json`：记录上游提交、增补版本、源码提交和 SHA256。
 
-发布 tag 必须是 `addons-v0.4.3-1.4.0`，并与 `manifest.json` 一致。原版基线和增补版是两个独立验证 job；两者成功后才上传 Releases。上游 `release.yml` 在派生仓库跳过，避免触发 npm Trusted Publishing。手动运行增补 workflow 只生成 Actions Artifact，不自动创建 Release。
+发布 tag 必须是 `addons-v0.4.3-1.4.1`，并与 `manifest.json` 一致。原版基线和增补版是两个独立验证 job；两者成功后才上传 Releases。上游 `release.yml` 在派生仓库跳过，避免触发 npm Trusted Publishing。手动运行增补 workflow 只生成 Actions Artifact，不自动创建 Release。
 
 `.tgz` 是 **DSH 插件包**，不是 Windows 安装程序、手机 APK 或完全离线依赖包。手机界面源码位于 `mobile/src/extras/`，需要重新构建手机应用／网页版才能看到新入口；本流程不替换安卓签名或冒充上游 APK。安装 `.tgz` 时 DSH／npm 仍可能从公开 npm registry 取得它已有的依赖，这与注册 npm 发布账号无关。
 
@@ -158,4 +162,4 @@ node addons/pack.mjs
 
 接入点见 [manifest.json](manifest.json)，维护方法见 [接入清单](integration.md)。后续只选新的正式 Release；先验证完全不含增补的原版，再逐个核对接入点。不能把本清单当作适用于任意上游版本的自动补丁。
 
-源码提交／推送和 Release 发布按用户授权进行，以 Git 历史、远程 `main` 和对应发布 tag 为准。本轮仅升级服务端增补；`DSBotDeck/` 的固定客户端基线单独维护，不直接使用此增补工作树 UI。当前 Deck 的模型高级设置仍用旧 `provider-models-save`，v0.4.3 改用 `provider-detail`／`provider-save` 后，该入口需要另行适配；本轮不扩大远程配置或密钥授权。
+源码提交／推送和 Release 发布按用户授权进行，以 Git 历史、远程 `main` 和对应发布 tag 为准。本轮仅交付服务端增补；`DSBotDeck/` 的客户端基线和模型／设置组件单独维护，不直接使用此增补工作树 UI。旧 Deck 的 `provider-models-save` 与 v0.4.3 不兼容，新版 Deck 已另行接入上游模型接口；具体客户端兼容和验证以 Deck 对应交付记录为准。

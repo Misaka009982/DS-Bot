@@ -24,7 +24,7 @@ const ZH = {
   'Default message delivery': '默认消息发送方式', 'Use DSH default': '使用 DSH 默认值',
   'Archive inactive sessions by default': '默认归档过期会话', 'On': '开启', 'Off': '关闭',
   'Follow basic settings ({value})': '跟随基础设置（{value}）',
-  'Applies to Bots that follow basic settings. Individual Bot choices take priority.': '统一用于选择“跟随基础设置”的 Bot；Bot 单独指定的方式优先。',
+  'Applies to all Bots. Use DSH default to follow the composer mode, including Enter while running.': '统一用于所有 Bot。选择“使用 DSH 默认值”时，按输入框选择发送，包括“运行中按 Enter”。',
   'Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.': '统一用于选择“跟随基础设置”的 Bot；仍只归档超过 24 小时的已结束旧会话，保留运行保护。',
   'Queue — wait for the turn': 'queue · 等当前回合结束', 'Steer — join the current turn': 'steer · 自动插话',
   'Applies to new messages. Steer is read at the next safe model/tool boundary; no ↑ click is needed.': '对新消息生效。插话在下一个安全的模型／工具边界处理，无需再点 ↑。',

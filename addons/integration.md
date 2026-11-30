@@ -85,7 +85,9 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 资源权限更改会轮换设备资源代次、关闭读取会同时关闭写入；消息授权保持独立。句柄、保存回执和终端输入序号都绑定身份，不得在断线、撤销或切换目标后自动重放。用户终端存活时保留归档保护，换段或删除配对后仍可在电脑明确清理；关闭面板不结束进程。
 
-团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `messageMode` 和 `autoArchive`；回包能力为 `extras.defaults: { schema: 1, messageMode, autoArchive }`。消息优先级是 Bot 显式值 → 团队显式值 → 输入框原模式（缺省 queue）。团队消息初值为 `inherit`（使用 DSH 默认值），保持未配置时的原发送行为；显式团队 queue／steer 与 Bot 覆盖一样传入真实 prompt。前台／隐藏工作隔离采用上游规则，不修改已有排队消息或群聊、任务、协作、定时输入。上游 `prefs.runningEnter` 只控制运行时的键盘发送选择，保留原入口；未配置增补覆盖时按上游行为发送，显式 Bot／团队方式仍按上述优先级生效。
+团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `messageMode` 和 `autoArchive`；回包能力为 `extras.defaults: { schema: 1, messageMode, autoArchive }`。消息优先级是团队显式值 → 输入框原模式（缺省 queue）。Bot 单独方式已移除：旧 `bot.extras.messageMode` 不再参与发送和目标判断，`extra-bot-set` 对该字段明确返回 `bot/invalid`；状态投影也移除该字段，使旧客户端按团队默认判断。保存 Bot 归档时顺带清理废弃字段，读取状态不写入存储。
+
+团队消息初值为 `inherit`（使用 DSH 默认值），保持未配置时的原发送行为；此时上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 控制运行时的 Enter 和组合键选择。显式团队 queue／steer 仍统一传入真实 prompt。前台／隐藏工作隔离采用上游规则，不修改已有排队消息或群聊、任务、协作、定时输入。
 
 归档默认关闭，Bot 的显式 `true`／`false` 优先；缺失或 `null` 跟随团队默认，Web 和手机可恢复“跟随基础设置”。取消原来“选择 queue 就隐式开启归档”的关联，旧的显式归档设置保持不变；原本只靠 queue 隐式开启的 Bot 会跟随默认关闭，需要在通用基础启用默认或单独开启。仍只处理超过 24 小时的已结束旧段，执行前重新核对当前有效开关和原运行保护，不删除历史。保存失败回退，普通默认值不能混写设备授权或权限字段。
 
@@ -95,11 +97,13 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 服务器扫码名称复用仅电脑本机可调用的 `phone-set`，不新增远程端点。可选 `serverName` 保存在现有 `phone.json`；空值删除覆盖并回退 `hostname()`，读取视图始终提供字符串 `phone.serverName`，旧服务器没有该字段时隐藏编辑入口。上限沿用配对／握手的 64 个 UTF-16 代码单元；名称不参与身份或授权判断，不更新手机已保存的名称。名称保存失败恢复原内存值，已有二维码只更新名称而不另开配对窗口或延长有效期。
 
-私聊目标由 `extra-goal-control` 按目标编号、当前会话和 revision 修改，目标保存在 `bot.extras.goal`，通过 `extras.privateGoal.schema:1` 宣告入口。只有 Bot 显式 `steer` 或跟随基础 `steer` 才能启动、恢复和续跑；切离 `steer` 先冻结并暂停，切回后手动恢复。模式变更期间也拒绝并发启动，避免旧模式检查通过后在新模式中投递。正常换段保留；停止、手动新建与重启暂停；只有有待续跑事项且当前私聊不存在其他待处理工作时才追加目标提示。`bot_goal` 只能更新当前私聊已有目标，不能替用户开启或恢复。具体状态、并发保护和验收见 [private-goal.md](private-goal.md)。
+私聊目标由 `extra-goal-control` 按目标编号、当前会话和 revision 修改，目标保存在 `bot.extras.goal`，通过 `extras.privateGoal.schema:1` 宣告入口。只有通用基础的统一消息方式为 `steer` 才能启动、恢复和续跑；旧 Bot 单独方式不再生效。切离 `steer` 先冻结并暂停，切回后手动恢复。模式变更期间也拒绝并发启动，避免旧模式检查通过后在新模式中投递。正常换段保留；停止、手动新建与重启暂停；只有有待续跑事项且当前私聊不存在其他待处理工作时才追加目标提示。`bot_goal` 只能更新当前私聊已有目标，不能替用户开启或恢复。具体状态、并发保护和验收见 [private-goal.md](private-goal.md)。
 
 资源读取续轮补齐三处契约：工具列表按实际调用序号消除重复事件、结果按调用区间关联，真实参数中的短说明仅在密钥保护就绪时脱敏投影；内部协作只为原交换账本中仍可核对且非私密的 Bot 对附加 `exchange`；工作区声明 `readOnlyPreview:true`，`extra-workspace-read` 的可选 `readOnly:true` 不分配编辑回执。终端关闭同时等待输出排空和 `done`，避免关闭回包缺少迟到退出事实。
 
-恢复关联的新增锚点为 `const unblockBot = (botId, id, session, turn, seq, watched) => {`，已登记到原 `turns.js` 清单。新阻塞保存 `sessionId/turn/seq`，正常完成只在观察到同会话、不早于失败的轮次、较新事件和同提供方时撤销，`bot.recovery` 保留失败／完成序号；无关联的旧阻塞保持保守，凭据／模型变更的原清理路径不变。以上源码不代表用户故障已复现或已部署。
+恢复关联的锚点为 `const unblockBot = (botId, id, session, turn, event, watched, started) => {`，已登记到原 `turns.js` 清单。新阻塞保存 `sessionId/turn/seq`；每个已观察轮次在开始时固定当时的阻塞对象与开始序号，成功结算只能清理仍是同一条的阻塞，并核对提供方、轮次和序号，避免旧完成误清新故障。
+
+旧版缺少来源字段，或当前私聊已换到新 Session 时，允许该 Bot 当前私聊新开始并正常完成的一轮确认恢复；后台／其他群会话和仅 `yielded` 不走这条兼容路径。跨 Session 的序号分别记录，不比较大小；`bot.recovery` 只保留真实存在的失败字段，跨会话时另外记录 `failedSessionId`。清除后沿用原保存和收件箱派生逻辑，历史错误不删除，凭据／模型变更的原清理路径不变。截图不能确定用户现场属于哪一种旧状态；源码与回归定义覆盖这两条可静态确认的残留路径，实机结果仍需新版安装后确认。
 
 ## 升级顺序
 
