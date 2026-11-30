@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 const manifest = JSON.parse(readFileSync(new URL('../../addons/manifest.json', import.meta.url), 'utf8'))
 
 test('正式版固定基线和所有接入点可定位，不依赖滚动 dev', () => {
-  assert.equal(manifest.upstream.commit, '7963e66a74f40d23daa288a76cdca72b34e39561')
-  assert.equal(manifest.upstream.version, '0.4.0')
+  assert.equal(manifest.upstream.commit, '5a9dc8d3dc9e2dc22679a97e7028476ace62640c')
+  assert.equal(manifest.upstream.version, '0.4.3')
   for (const hook of manifest.hooks) {
     const text = readFileSync(new URL(`../../${hook.path}`, import.meta.url), 'utf8')
     for (const anchor of [hook.anchor, ...(hook.anchors ?? [])]) {
@@ -15,15 +15,22 @@ test('正式版固定基线和所有接入点可定位，不依赖滚动 dev', (
   }
 })
 
-test('普通主线 CI 仅为增补生成客户端，并在 Node 24／22 测试前完成', () => {
+test('插件各分片与浏览器 CI 仅为增补生成客户端，并在测试前完成', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/test.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.equal(workflow.split("hashFiles('addons/manifest.json') != ''").length, 3)
-  for (const [start, end] of [['  test:\n', '\n  test-node22:'], ['  test-node22:\n', '\n  scan:']]) {
-    const section = workflow.split(start)[1]?.split(end)[0]
-    assert.ok(section)
+  const jobs = [
+    ['test', 'run: node --import ./test/harness-resolve.mjs --test'],
+    ['test-browser', 'run: npm run test:browser'],
+    ['test-windows', 'npm run test:windows:shard'],
+    ['test-node22', 'run: npm test'],
+  ]
+  for (const [name, command] of jobs) {
+    const section = workflow.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:/)[0]
+    assert.ok(section, `缺少 ${name} 作业`)
     const buildAt = section.indexOf('run: npm run build')
-    assert.ok(buildAt >= 0)
-    assert.ok(buildAt < section.search(/\bnpm (?:run test:windows|test)\b/))
+    const testAt = section.indexOf(command)
+    const guardAt = section.indexOf("if: ${{ hashFiles('addons/manifest.json') != '' }}")
+    assert.ok(guardAt >= 0 && guardAt < buildAt, `${name} 仅在增补清单存在时生成`)
+    assert.ok(buildAt >= 0 && testAt > buildAt, `${name} 在测试前生成客户端`)
   }
 })
 

@@ -477,7 +477,7 @@ test('HTTP feed clean rotation resumes with resumed: true and zero duplicate eve
   assert.equal(hello2.id, `${boot}:${hello1.data.feedSeq}`)
 
   // Emit a live event while connected, then rotate and emit two events during the reconnect gap.
-  const onEvent = ctx.listeners.get('session/event').at(-2)
+  const onEvent = feedSessionEvent(ctx)
   onEvent({ id: 'm1c' }, userMessage('before-gap', 60))
   const msg1 = await second()
   assert.equal(msg1.event, 'message')
@@ -561,7 +561,7 @@ test('HTTP feed delivers full 512-event replay with concurrent live events witho
   assert.equal(await first(), undefined)
 
   // Fill the replay ring to its full 512-event capacity during the rotation gap.
-  const onEvent = ctx.listeners.get('session/event').at(-2)
+  const onEvent = feedSessionEvent(ctx)
   for (let i = 1; i <= 512; i += 1) {
     onEvent({ id: 'm1c' }, userMessage(`replay-${i}`, 100 + i))
   }
@@ -645,7 +645,7 @@ test('HTTP feed reports resumed: false on sequence gap, future cursor, or mismat
   assert.equal(futureHello.data.resumed, false)
 
   // Overflow the replay ring (> 512 events) so startSeq is evicted -> resumed: false.
-  const onEvent = ctx.listeners.get('session/event').at(-2)
+  const onEvent = feedSessionEvent(ctx)
   for (let i = 0; i < 600; i += 1) onEvent({ id: 'm1c' }, userMessage(`ev-${i}`, 100 + i))
 
   const gapped = reader(await connect(`?after=${startSeq}&boot=${encodeURIComponent(boot)}`), { withId: true })
@@ -666,7 +666,7 @@ test('HTTP feed stamps per-seq block ordinal on multi-block messages including i
   const next = reader(response)
   assert.equal((await next()).event, 'hello')
 
-  const onEvent = ctx.listeners.get('session/event').at(-2)
+  const onEvent = feedSessionEvent(ctx)
   onEvent({ id: 'm1c' }, {
     type: 'assistant/message',
     seq: 42,
