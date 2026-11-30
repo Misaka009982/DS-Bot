@@ -4,6 +4,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { SOURCE_KIND } from '../constants.js'
 import { output } from '../tools.js'
 import { messageMode } from './settings.js'
+import { pendingCoordination } from './pending-work.js'
 
 const failure = (code, message) => Object.assign(new Error(message), { code })
 const FINAL = new Set(['complete', 'stopped'])
@@ -85,6 +86,8 @@ export function install(rt) {
     for (const message of queued(agent)) if (isWake(message) && message.source.goalId === goal.id) agent.inbox.remove?.(message.id)
     return goal
   }
+  const waitingWork = (bot, allowRunning = false) => pendingCoordination(rt, rt.chatOf(bot.id), { allowRunning })
+    ?? Object.values(rt.state.works ?? {}).some(work => work?.from === bot.id && work.fromRoom === undefined)
   const busy = (bot, agent) => {
     const id = rt.chatOf(bot.id)
     const live = rt.live.get(id)
@@ -93,7 +96,7 @@ export function install(rt) {
     if (rt.waitsForApproval?.(id) || rt.hasSubagents?.(id) || (rt.runningJobs?.(id)?.length ?? 0) > 0) return true
     if (rt.state.questions[id] || rt.state.views[id]) return true
     if ((bot.tasks ?? []).some(task => task.roomId === undefined && ['running', 'waiting_work', 'waiting_approval'].includes(task.status))) return true
-    return Object.values(rt.state.works ?? {}).some(work => work?.from === bot.id && work.fromRoom === undefined)
+    return waitingWork(bot)
   }
   const goalText = goal => [
     `私聊目标：${goal.objective}`, `验收标准：${goal.acceptance}`,
@@ -107,7 +110,6 @@ export function install(rt) {
     if (!active(bot)) return `私聊目标当前不自动推进。${goalText(goal)}\n不要因旧的目标续跑消息继续工作；用户的新消息照常处理，暂停／阻塞目标由用户在面板恢复。`
     return `${goalText(goal)}\n这是用户显式启动的私聊目标。按验收标准持续推进，阶段汇报后继续执行，不能把计划、承诺或部分结果当作完成。使用 bot_goal show 读取最新 revision；progress 记录实际进展和证据，全部验收完成后才调用 complete。需要用户决策或外部条件时调用 block 并说明原因，不要反复请求“是否继续”。用户中途纠偏优先；目标不授予额外权限。后台任务仍按原规则运行，交回结果后由你核验并继续目标。`
   }
-  rt.extraGoalBlocksResume = record => record.roomId === undefined && record.trigger?.role === ROLE
   rt.extraGoalView = bot => {
     const goal = goalOf(bot)
     if (!goal) return null
@@ -304,7 +306,7 @@ export function install(rt) {
           if (args.action === 'complete') {
             if (queued(exec.agent).some(message => !isWake(message)) || rt.state.questions[id] || rt.state.views[id] || rt.waitsForApproval?.(id) || rt.hasSubagents?.(id) || (rt.runningJobs?.(id)?.length ?? 0) > 0
               || (bot.tasks ?? []).some(task => task.roomId === undefined && ['running', 'waiting_work', 'waiting_approval'].includes(task.status))
-              || Object.values(rt.state.works ?? {}).some(work => work?.from === bot.id && work.fromRoom === undefined)) throw failure('bot/busy', '仍有待处理问题、审批或工作，不能标记整个目标完成。')
+              || waitingWork(bot, true)) throw failure('bot/busy', '仍有待处理问题、审批或工作，不能标记整个目标完成。')
             await save(bot, { status: 'complete', progress, evidence, reason: '' })
             held.add(bot.id); pending.delete(bot.id)
           } else if (goal.progress !== progress || goal.evidence !== evidence) await save(bot, { progress, evidence, emptyTurns: 0 })

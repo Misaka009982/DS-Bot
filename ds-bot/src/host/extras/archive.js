@@ -1,6 +1,7 @@
 import { HISTORY_TIMEOUT_MS } from '../constants.js'
 import { autoArchive } from './settings.js'
 import { historyThroughSeq } from './log-page.js'
+import { pendingCoordination } from './pending-work.js'
 
 export const DAY_MS = 24 * 60 * 60_000
 const SETTLED = new Set(['completed', 'failed', 'interrupted', 'stopped'])
@@ -54,7 +55,8 @@ export function archiveBlocked(rt, sessionId, scheduled = new Set()) {
     const entries = rt.state[key]
     if (entries !== null && typeof entries === 'object' && (Object.hasOwn(entries, sessionId) || hasReference(entries, sessionId))) return true
   }
-  return hasReference(rt.state.works, sessionId) || hasReference(rt.state.retiredParts, sessionId)
+  return (pendingCoordination(rt, sessionId) ?? hasReference(rt.state.works, sessionId))
+    || rt.hasPendingRecovery?.(sessionId) === true || hasReference(rt.state.retiredParts, sessionId)
 }
 
 async function scheduledSessions(rt) {

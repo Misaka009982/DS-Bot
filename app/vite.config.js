@@ -4,6 +4,8 @@ import { defineConfig } from 'vite'
 
 const primitives = fileURLToPath(new URL('./ui/src/primitives.js', import.meta.url))
 const pluginPrimitives = fileURLToPath(new URL('../ds-bot/src/client/dsh-primitives.js', import.meta.url)).replaceAll('\\', '/')
+const lazySettingsEntry = fileURLToPath(new URL('./ui/src/settings-entry-lazy.js', import.meta.url))
+const lazySettingsPages = fileURLToPath(new URL('./ui/src/settings-pages-lazy.js', import.meta.url))
 const appResolved = new Map([
   ['@deepseek-ai/dsh-llm/assistant-stream', fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-llm/assistant-stream'))],
   ['@deepseek-ai/dsh-util-values', fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-util-values'))],
@@ -13,18 +15,23 @@ const appResolved = new Map([
 ])
 
 // The plugin's Bot views take DSH's interface primitives from one module; the window does
-// not load DSH's interface, so its own module stands in for that one. Bare packages imported
-// by ../ds-bot/src/client/ also resolve from app/node_modules so CI packaging works without
-// a separate ds-bot/node_modules install.
+// not load DSH's interface, so its own module stands in for that one. Settings entry/pages
+// also alias to React.lazy wrappers in the desktop build while staying static in the plugin
+// bundle. Bare packages imported by ../ds-bot/src/client/ resolve from app/node_modules so
+// CI packaging works without a separate ds-bot/node_modules install.
 const ownPrimitives = {
   name: 'ds-bot-primitives',
   enforce: 'pre',
   resolveId(source, importer) {
     const norm = source.replaceAll('\\', '/')
-    // 增补子目录同样按实际模块路径适配，不能把宿主 UI 依赖带进独立桌面。
+    const fromClient = importer?.replaceAll('\\', '/').includes('/ds-bot/src/client/')
     const target = norm.startsWith('.') && importer
       ? resolve(dirname(importer.replaceAll('\\', '/')), norm).replaceAll('\\', '/') : norm
     if (target === pluginPrimitives) return primitives
+    if ((norm === './settings-entry.js' && fromClient)
+      || norm.endsWith('/ds-bot/src/client/settings-entry.js')) return lazySettingsEntry
+    if ((norm === './settings-pages.js' && fromClient)
+      || norm.endsWith('/ds-bot/src/client/settings-pages.js')) return lazySettingsPages
     return appResolved.get(source) ?? null
   },
 }
@@ -50,7 +57,6 @@ export default defineConfig({
             { name: 'vendor-markdown', test: /node_modules[\\/](react-markdown|remark-|rehype-|micromark|mdast-|hast-|unist-|unified|vfile|property-information|comma-separated-tokens|space-separated-tokens)/, priority: 25 },
             { name: 'vendor-xterm', test: /node_modules[\\/]@xterm[\\/]/, priority: 24 },
             { name: 'vendor-deep-view', test: /node_modules[\\/]deep-view[\\/]/, priority: 23 },
-            { name: 'ds-bot-locales', test: /ds-bot[\\/]src[\\/]client[\\/](?:locales[\\/]|i18n\.js)/, priority: 20 },
           ],
         },
       },

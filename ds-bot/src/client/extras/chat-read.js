@@ -1,6 +1,6 @@
 // 老服务器保持原响应；只有不存在增补接口时才回退，授权或网络错误不悄悄吞掉。
-export async function extraChatRead(call, { botId, roomId, cursor }) {
-  const payload = { ...(roomId === undefined ? { botId } : { roomId }), ...(cursor ? { cursor } : {}), steps: true }
+export async function extraChatRead(call, { botId, roomId, cursor, after }) {
+  const payload = { ...(roomId === undefined ? { botId } : { roomId }), ...(cursor ? { cursor } : {}), ...(after ? { after } : {}), steps: true }
   try { return await call('extra-messages', payload) }
   catch (error) {
     if (error?.code !== 'bot/not-found' || !String(error.message).includes('extra-messages')) throw error

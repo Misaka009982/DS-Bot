@@ -6,6 +6,7 @@ const cursor = { part: 0, beforeSeq: 3 }
 const targets = [
   { label: '私聊', target: { botId: 'b1', cursor }, payload: { botId: 'b1', cursor, steps: true }, fallback: 'chat' },
   { label: '群聊', target: { roomId: 'r1', botId: 'b1', cursor }, payload: { roomId: 'r1', cursor, steps: true }, fallback: 'room-chat' },
+  { label: '群聊增量', target: { roomId: 'r1', after: { seq: 7 } }, payload: { roomId: 'r1', after: { seq: 7 }, steps: true }, fallback: 'room-chat' },
 ]
 
 for (const { label, target, payload, fallback } of targets) {

@@ -1,4 +1,5 @@
 import { splitRef } from '../text.js'
+import { pendingCoordination } from './pending-work.js'
 
 const failure = (code, message) => Object.assign(new Error(message), { code })
 const queued = agent => [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
@@ -8,7 +9,8 @@ const references = (value, id) => value !== null && typeof value === 'object'
 export const settingsKey = bot => JSON.stringify([bot.model, bot.appliedModel, bot.effort, bot.permission, bot.workDir, bot.agentPreset])
 const hasPendingWork = (rt, id) => rt.waitsForApproval?.(id) || rt.hasSubagents?.(id)
   || (rt.runningJobs?.(id)?.length ?? 0) > 0 || rt.state.questions[id] !== undefined
-  || rt.state.views?.[id] !== undefined || references(rt.state.works, id) || references(rt.state.inflight, id)
+  || rt.state.views?.[id] !== undefined || rt.hasPendingRecovery?.(id) === true
+  || (pendingCoordination(rt, id) ?? (references(rt.state.works, id) || references(rt.state.inflight, id)))
 const busy = () => failure('bot/busy', '当前会话仍有运行、排队或待处理的操作，请先完成或停止后再新建会话。')
 
 export function checkIdle(rt, agent) {

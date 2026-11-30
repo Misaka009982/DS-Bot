@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openCoordinationDb } from '../src/host/coordination-db.js'
 import { install } from '../src/host/extras/private-goal.js'
 import { install as installSettings } from '../src/host/extras/write-settings.js'
 import { fakeContext } from './fake-ctx.js'
@@ -213,6 +217,24 @@ test('解析 Agent 期间到达暂停，迟到发送不能重新启动目标', a
   await Promise.resolve(); await Promise.resolve()
   release(); await tick; await pause
   assert.equal(s.sent.length, 0); assert.equal(s.goal().status, 'paused')
+})
+
+test('真实协作等待及未读结果阻止目标抢跑和提前完成', async t => {
+  const s = setup(t)
+  const home = mkdtempSync(join(tmpdir(), 'ds-bot-goal-coord-'))
+  const db = openCoordinationDb({ home })
+  t.after(() => { db.close(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  s.rt.existingCoordDb = () => db
+  const { work } = db.ensureForegroundWork({ botId: 'b', sessionId: 's' })
+  const { wait } = db.addWait({ workId: work.workId, kind: 'approval', targetId: 'approval:child' })
+  await s.start(); await s.rt.extraGoalTick()
+  assert.equal(s.sent.length, 0)
+  await assert.rejects(s.update('complete', { progress: '报告已写', evidence: '报告路径' }), { code: 'bot/busy' })
+  db.resolveWait({ waitId: wait.waitId, wake: false })
+  await s.rt.extraGoalTick()
+  assert.equal(s.sent.length, 1)
+  db.receiveMessage({ workId: work.workId, kind: 'result', dedupKey: 'child-result', payload: { text: '需要核对结果' }, wake: true })
+  await assert.rejects(s.update('complete', { progress: '报告已写', evidence: '报告路径' }), { code: 'bot/busy' })
 })
 
 test('审批、问题卡片、后台工作、队列和协作未结束时不增加自动轮次', async t => {

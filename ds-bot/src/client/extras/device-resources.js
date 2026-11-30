@@ -10,7 +10,7 @@ const OPTIONS = [
   ['filesWrite', 'Allow workspace editing', 'Save complete eligible text files with a version check. External writers and link replacement need server-side isolation.'],
 ]
 
-export function DeviceResources({ entry, extras, actions, run, Switch }) {
+export function DeviceResources({ entry, extras, actions, run, Switch, readOnly = false }) {
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(null)
   const saving = useRef(false)
@@ -21,7 +21,7 @@ export function DeviceResources({ entry, extras, actions, run, Switch }) {
   const visible = OPTIONS.filter(([key]) => entry.resources[key] === true || available(key))
   if (visible.length === 0) return null
   const save = (key, value) => {
-    if (saving.current) return
+    if (saving.current || readOnly) return
     saving.current = true
     setBusy(true)
     setConfirm(null)
@@ -31,7 +31,7 @@ export function DeviceResources({ entry, extras, actions, run, Switch }) {
   return h('div', { className: 'bt-extra-resource-authorization' },
     visible.map(([key, label, hint]) => {
       const read = key === 'terminalWrite' ? 'terminalRead' : key === 'filesWrite' ? 'filesRead' : null
-      const disabled = busy || entry.resources[key] !== true && (!available(key) || read !== null && entry.resources[read] !== true)
+      const disabled = busy || readOnly || entry.resources[key] !== true && (!available(key) || read !== null && entry.resources[read] !== true)
       return h('div', { key, className: 'bt-set-row', style: { gap: 12 } },
         h('div', { className: 'bt-set-copy' }, h('span', null, text(label)), h('span', { className: 'bt-set-hint' }, text(hint)),
           confirm === key ? h('div', { className: 'bt-set-control' },
@@ -42,7 +42,7 @@ export function DeviceResources({ entry, extras, actions, run, Switch }) {
     }))
 }
 
-export function UserTerminals({ extras, actions, Section }) {
+export function UserTerminals({ extras, actions, Section, readOnly = false }) {
   const [items, setItems] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -57,7 +57,7 @@ export function UserTerminals({ extras, actions, Section }) {
     return result.items
   }
   const request = handleId => {
-    if (pending.current) return
+    if (pending.current || handleId !== undefined && readOnly) return
     pending.current = true
     const current = generation.current
     setBusy(true)
@@ -80,6 +80,6 @@ export function UserTerminals({ extras, actions, Section }) {
     failed ? h('div', { className: 'bt-set-hint bt-danger', role: 'alert' }, text('Could not confirm the terminal operation. Refresh before trying again.')) : null,
     items?.map(item => h('div', { key: item.terminalId, className: 'bt-set-row' },
       h('span', { className: 'bt-set-copy' }, h('span', null, item.terminalId), h('span', { className: 'bt-set-hint' }, item.sessionId, ' · ', item.status)),
-      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || extras.terminals.write !== true || item.status === 'creating',
+      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly || extras.terminals.write !== true || item.status === 'creating',
         onClick: () => { if (confirm === item.handleId) request(item.handleId); else setConfirm(item.handleId) } }, text(confirm === item.handleId ? 'Confirm close terminal' : 'Close')))))
 }

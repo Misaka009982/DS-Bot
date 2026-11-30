@@ -114,7 +114,7 @@ export function install(rt) {
     entry.text = body.text; entry.status = 'sending'
     let dispatched = false
     try {
-      await rt.sendUser({ sessionId: entry.sessionId, content: [], requestId: `deck-attachment:${owner}:${entry.requestId}`,
+      await rt.sendUser({ sessionId: entry.sessionId, content: [], ownerComposer: true, requestId: `deck-attachment:${owner}:${entry.requestId}`,
         prepareContent: async sessionId => {
           const current = () => {
             check()

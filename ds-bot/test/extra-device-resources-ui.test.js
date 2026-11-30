@@ -10,7 +10,7 @@ const { outputFiles } = await build({
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent', external: ['react'],
 })
 
-function setup(component = 'DeviceResources') {
+function setup(component = 'DeviceResources', readOnly = false) {
   let index = 0
   const cells = [], requests = [], runs = [], effects = [], terminalRequests = []
   const react = {
@@ -32,7 +32,7 @@ function setup(component = 'DeviceResources') {
   const extras = { terminals: { schema: 1, read: true, write: true }, workspace: { schema: 1, read: true, write: true } }
   const render = () => {
     index = 0
-    const out = module.exports[component]({ entry, extras, Switch: 'switch', Section: 'section',
+    const out = module.exports[component]({ entry, extras, readOnly, Switch: 'switch', Section: 'section',
       actions: { extraPhoneSet: async body => { requests.push(JSON.parse(JSON.stringify(body))) },
         extraUserTerminals: async () => { terminalRequests.push('list'); return { schema: 1, cleanupOnly: true, items: [{ terminalId: 'term-1', handleId: 'handle-1', sessionId: 'old-session', status: 'running' }] } },
         extraCloseTerminal: async handleId => { terminalRequests.push(['close', handleId]) },
@@ -60,6 +60,25 @@ test('用户终端目录只按需读取，关闭需二次确认且双击只提�
   buttons[1].props.onClick()
   await setImmediate()
   assert.deepEqual(ui.terminalRequests, ['list', ['close', 'handle-1'], 'list'])
+})
+
+test('只读窗口可读取终端目录，但不能改设备资源权限或关闭终端', async () => {
+  const resources = setup('DeviceResources', true)
+  for (const control of nodes(resources.render(), 'switch')) {
+    assert.equal(control.props.disabled, true)
+    control.props.onChange(true)
+  }
+  assert.equal(nodes(resources.render(), 'button').length, 0)
+  assert.deepEqual(resources.requests, [])
+  const terminals = setup('UserTerminals', true)
+  nodes(terminals.render(), 'button')[0].props.onClick()
+  await setImmediate()
+  const close = nodes(terminals.render(), 'button')[1]
+  assert.equal(close.props.disabled, true)
+  close.props.onClick()
+  nodes(terminals.render(), 'button')[1].props.onClick()
+  await setImmediate()
+  assert.deepEqual(terminals.terminalRequests, ['list'])
 })
 
 test('资源开启先显示确认，读权限关闭时写权限不可开启，保存绑定配对时间', async () => {

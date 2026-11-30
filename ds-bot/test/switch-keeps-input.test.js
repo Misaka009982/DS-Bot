@@ -719,9 +719,10 @@ test('增补新建会话保护运行、排队、待答卡片和未结束的协�
   host.rt.state.questions.b = { id: 'question' }
   await refused()
   delete host.rt.state.questions.b
-  host.rt.state.works.pending = { fromPart: 'b' }
+  const foreground = host.rt.coordDb.ensureForegroundWork({ botId: 'b', sessionId: 'b' }).work
+  const { wait } = host.rt.coordDb.addWait({ workId: foreground.workId, kind: 'approval', targetId: 'approval:pending' })
   await refused()
-  delete host.rt.state.works.pending
+  host.rt.coordDb.resolveWait({ waitId: wait.waitId, wake: false })
   const waits = host.rt.waitsForApproval
   host.rt.waitsForApproval = id => id === 'b'
   await refused()

@@ -2,8 +2,8 @@
 
 ## 固定基线
 
-- 正式版本：`0.4.0`（`Fei-Craft/DS-Bot`）。
-- 完整提交：`7963e66a74f40d23daa288a76cdca72b34e39561`。
+- 正式版本：`0.4.3`（`Fei-Craft/DS-Bot`）。
+- 完整提交：`5a9dc8d3dc9e2dc22679a97e7028476ace62640c`。
 - 增补版本／发布 tag／包版本：统一由 `manifest.json` 记录，禁止猜测最新版。
 - 依赖锁文件沿用选定的上游正式提交，不修改 DSH 安装文件或用户的 `.dsh` 数据。
 
@@ -11,10 +11,10 @@
 
 相似功能优先使用上游实现；与用户已确认需求不一致时，只保留必要的增补差异，不用旧补丁覆盖上游新机制。
 
-| 功能 | v0.4.0 的处理 |
+| 功能 | v0.4.3 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
-| Bot 协作、群目标、隐藏工作 | `bot-tasks.js`、`groups.js`、`goals.js`、`steer.js` 和 `agent-commands.js` 沿用上游；不接入旧 `extraKeepForeground` 例外，隐藏协作继续按上游隔离 |
+| Bot 协作、群目标、隐藏工作 | `coordination-db.js`、`dsh-adapter.js`、`resume.js`、`bot-tasks.js`、`groups.js`、`goals.js`、`steer.js` 和 `agent-commands.js` 沿用上游；增补通过现有数据库查询等待，不接入旧 `extraKeepForeground` 例外 |
 | 目标与新建会话 | 上游仍只支持群目标、普通换段保留上下文；保留用户要求的仅有效 `steer` 私聊目标和显式干净新建入口，复用上游切段锁、转交及恢复，并保留 `agentPreset` |
 | 聊天与工具 | 保留上游桌面 Session 分页、订阅、输入框与专用卡片；普通工具继续按用户要求默认收成一条总数、单项标题、命令与输出三层。群聊增补订阅与上游一样只在群聊且有 feed 时启用 |
 | 聊天附件 | 桌面保留上游 `stage-file`／`send`；远程增补只补分片、配对设备归属和提交状态查询，最终发送继续复用上游 `sendUser` 与 DSH `fileUploads` |
@@ -30,6 +30,7 @@
 | `ds-bot/src/host/extras/new-session.js`、`ds-bot/src/client/extras/new-session.js` | Manage 中确认新建干净私聊；保留 Bot 设置／记忆和旧历史，复用原切段交接及恢复 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
 | `ds-bot/src/host/extras/private-goal.js`、`ds-bot/src/client/extras/private-goal.js` | 用户显式启动的私聊持久目标、完成／阻塞记录、空闲续跑与停止保护；协议见 [private-goal.md](private-goal.md) |
+| `ds-bot/src/host/extras/pending-work.js` | 通过上游逻辑地址和现有协作数据库检查等待、子工作及未读结果，不创建数据库；供目标、新建会话和归档共用 |
 | `ds-bot/src/host/extras/archive.js` | 24 小时归档候选、保护规则、公开归档接口和冷历史读取 |
 | `ds-bot/src/host/extras/log-page.js`、`tools.js` | 所有权检查、固定真实 throughSeq 的日志分页、PTC 子调用和工具详情；截止序号只取现有 Agent 或非激活投影 |
 | `ds-bot/src/host/extras/messages.js`、`todos.js` | 内部消息、失败／重试状态与真实工具待办 |
@@ -42,7 +43,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 36 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 35 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -57,7 +58,6 @@
 | `host/mobile.js` | 群聊增强投影和旧群段冷读取 |
 | `host/feed.js` | 稳定命名原 SSE 会话事件回调供测试定位，不新增监听器、不改变消息发布或权限 |
 | `host/constants.js`、`host/builtin-packs.js` | 登记 `pause_bot`／`new_bot_session` 并纳入原 `team-admin` 包；普通 Bot 默认不可见，执行仍由服务端校验主角色。`constants.js` 另外登记只允许更新自身私聊目标的 `bot_goal` |
-| `host/resume.js` | 不把重启前的目标自动回合转换为普通恢复提示重放，普通用户／协作工作沿用原恢复路径 |
 | `host/tools.js` | 主 Bot 的 `stop_bot` 先冻结目标续跑，再沿用上游停止与回执路径；工具和提示词过滤使用上游宿主级实现 |
 | `host/learning.js`、`host/capabilities.js` | 保留上游提案应用流程，异步准备后及实际写入前重新校验设备学习审批授权 |
 | `client/command-actions.js` | `extras.privateGoal.schema:1` 时，私聊裸 `/goal` 打开目标设置；群入口不变 |
@@ -65,10 +65,10 @@
 | `shared/browser-endpoints.js`、`shared/remote-endpoints.js` | 按上游权限分类逐项登记增补端点；团队默认、委派、历史 diff 与资源读写分别验权，完整消息不授予终端／文件／学习审批权限，不放开原本机端点或 DSH Agent 浏览器权限 |
 | `client/settings.js` | 通用 → 基础插入默认消息发送方式与默认归档开关，不依赖 DSH 是否注册 `composer-enter` 插槽 |
 | `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，Manage 插入新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
-| `client/team-actions.js` | 设置、当前 Session 新建请求、后台任务读取及固定的用户终端清理端点 |
-| `client/index.js`、`app/ui/src/team.js` | 合并增补 live 字段；原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源 |
+| `client/team-core/actions.js` | 设置、当前 Session 新建请求、后台任务读取及固定的用户终端清理端点；`team-actions.js` 保留上游兼容导出 |
+| `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权 |
 | `client/cells.js`、`bot-tasks.js` | 复用增补工具摘要和纯文本消息组件；原生工具节点按连续段只保留一个摘要，历史 ChatRows 合并连续工具行，详情格式见 [tool-display.md](tool-display.md) |
-| `app/ui/src/chat.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现 |
+| `app/ui/src/chat-transcript.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；增补步骤／脱敏页保持完整读取，上游普通群聊仍用增量刷新。私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现，保留上游设置懒加载 |
 | `mobile/src/connection.ts` | 只增可选字段，不破坏原状态契约 |
 | `mobile/src/team/link.ts`、`gate.ts` | 发送前手机门禁、增强读取、撤销时拒绝旧回包 |
 | `mobile/src/screens/Settings.tsx`、`manage.tsx` | 一处设置组件插入 |
@@ -85,7 +85,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 资源权限更改会轮换设备资源代次、关闭读取会同时关闭写入；消息授权保持独立。句柄、保存回执和终端输入序号都绑定身份，不得在断线、撤销或切换目标后自动重放。用户终端存活时保留归档保护，换段或删除配对后仍可在电脑明确清理；关闭面板不结束进程。
 
-团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `messageMode` 和 `autoArchive`；回包能力为 `extras.defaults: { schema: 1, messageMode, autoArchive }`。消息优先级是 Bot 显式值 → 团队显式值 → 输入框原模式（缺省 queue）。团队消息初值为 `inherit`（使用 DSH 默认值），保持未配置时的原发送行为；显式团队 queue／steer 与 Bot 覆盖一样传入真实 prompt。前台／隐藏工作隔离采用上游规则，不修改已有排队消息或群聊、任务、协作、定时输入。
+团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `messageMode` 和 `autoArchive`；回包能力为 `extras.defaults: { schema: 1, messageMode, autoArchive }`。消息优先级是 Bot 显式值 → 团队显式值 → 输入框原模式（缺省 queue）。团队消息初值为 `inherit`（使用 DSH 默认值），保持未配置时的原发送行为；显式团队 queue／steer 与 Bot 覆盖一样传入真实 prompt。前台／隐藏工作隔离采用上游规则，不修改已有排队消息或群聊、任务、协作、定时输入。上游 `prefs.runningEnter` 只控制运行时的键盘发送选择，保留原入口；未配置增补覆盖时按上游行为发送，显式 Bot／团队方式仍按上述优先级生效。
 
 归档默认关闭，Bot 的显式 `true`／`false` 优先；缺失或 `null` 跟随团队默认，Web 和手机可恢复“跟随基础设置”。取消原来“选择 queue 就隐式开启归档”的关联，旧的显式归档设置保持不变；原本只靠 queue 隐式开启的 Bot 会跟随默认关闭，需要在通用基础启用默认或单独开启。仍只处理超过 24 小时的已结束旧段，执行前重新核对当前有效开关和原运行保护，不删除历史。保存失败回退，普通默认值不能混写设备授权或权限字段。
 
@@ -105,7 +105,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 1. 用户明确选定下一份正式 Release，记录 tag 与完整提交。
 2. 在独立干净目录验证原版插件、link、手机与桌面构建；不要先带入增补。
-3. 比较清单中的 36 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
+3. 比较清单中的 35 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
 4. 只移植独立目录和逐个固定接入点。未知协议／任务状态应失败或跳过，不静默猜测。
 5. 更新 `manifest.json`、检查脚本、固定测试及 release workflow 中原版 checkout 的 SHA；重新编号增补／包版本。
 6. 重新生成 `client.js`／`link.js`／`office.js`，运行双方独立验证。若原版失败，优先定位上游／环境；原版成功而增补失败，再定位增补。
@@ -113,6 +113,6 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 ## 回滚
 
-退出全部使用同一数据的 DS Bot 宿主。保留增补源码和数据备份，不重置用户 Git 工作区、不删会话日志。重新安装原版正式包；`extras` 字段是增补字段，但不应依赖原版永久保留未知字段，重要授权和设置请备份。再次使用增补版时逐设备重新核对授权，不要仅凭名称恢复权限。
+退出全部使用同一数据的 DS Bot 宿主。保留增补源码和数据备份，不重置用户 Git 工作区、不删会话日志。重新安装原版正式包；`extras` 字段是增补字段，但不应依赖原版永久保留未知字段，重要授权和设置请备份。v0.4.3 的上游协作账本迁入 SQLite，旧版本不能按新账本继续工作，回退应使用升级前的数据副本。再次使用增补版时逐设备重新核对授权，不要仅凭名称恢复权限。
 
 生成文件未在本机更新；当前源码本身不是已验收的可安装二进制。正式交付以 CI／用户成功构建并验证的安装包为准。

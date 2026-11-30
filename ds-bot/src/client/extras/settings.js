@@ -57,8 +57,8 @@ export function RemoteAuthorization({ roster, actions, run, Row, Switch }) {
   const [busy, setBusy] = useState(false)
   if (roster.extras?.schema !== 1) return null
   return h(Row, { label: text('Allow remote permission changes'), hint: text('Computer authorization only. The phone also needs its safety switch and a device unlock. Browser devices remain blocked.') },
-    h(Switch, { label: text('Allow remote permission changes'), on: roster.extras.remotePermissions === true, disabled: busy,
-      onChange: remotePermissions => { if (busy) return; setBusy(true); void run(actions.extraPhoneSet({ remotePermissions })).finally(() => setBusy(false)) } }))
+    h(Switch, { label: text('Allow remote permission changes'), on: roster.extras.remotePermissions === true, disabled: busy || Boolean(roster.readOnly),
+      onChange: remotePermissions => { if (busy || roster.readOnly) return; setBusy(true); void run(actions.extraPhoneSet({ remotePermissions })).finally(() => setBusy(false)) } }))
 }
 
 export function DeviceLearning({ entry, actions, run, Switch, readOnly = false }) {
@@ -76,10 +76,10 @@ export function DeviceLearning({ entry, actions, run, Switch, readOnly = false }
       } }))
 }
 
-export function DeviceMessages({ entry, actions, run, Switch }) {
+export function DeviceMessages({ entry, actions, run, Switch, readOnly = false }) {
   const [busy, setBusy] = useState(false)
   return h('div', { className: 'bt-set-row', style: { gap: 12 } },
     h('div', { className: 'bt-set-copy' }, h('span', null, text('Allow full messages')), h('span', { className: 'bt-set-hint' }, text('Includes internal Bot collaboration and redacted model failures. Does not allow more remote actions.'))),
-    h(Switch, { label: `${entry.name || entry.kind} · ${text('Allow full messages')}`, on: entry.fullMessages === true, disabled: busy,
-      onChange: fullMessages => { if (busy) return; setBusy(true); void run(actions.extraPhoneSet({ deviceId: entry.id, pairedAt: entry.pairedAt, fullMessages })).finally(() => setBusy(false)) } }))
+    h(Switch, { label: `${entry.name || entry.kind} · ${text('Allow full messages')}`, on: entry.fullMessages === true, disabled: busy || readOnly,
+      onChange: fullMessages => { if (busy || readOnly) return; setBusy(true); void run(actions.extraPhoneSet({ deviceId: entry.id, pairedAt: entry.pairedAt, fullMessages })).finally(() => setBusy(false)) } }))
 }
