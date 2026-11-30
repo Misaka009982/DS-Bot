@@ -158,4 +158,4 @@ node addons/pack.mjs
 
 接入点见 [manifest.json](manifest.json)，维护方法见 [接入清单](integration.md)。后续只选新的正式 Release；先验证完全不含增补的原版，再逐个核对接入点。不能把本清单当作适用于任意上游版本的自动补丁。
 
-源码提交／推送和 Release 发布按用户授权进行，以 Git 历史、远程 `main` 和对应发布 tag 为准。本轮仅升级服务端增补；`DSBotDeck/` 的固定客户端基线单独维护，不直接使用此增补工作树 UI。
+源码提交／推送和 Release 发布按用户授权进行，以 Git 历史、远程 `main` 和对应发布 tag 为准。本轮仅升级服务端增补；`DSBotDeck/` 的固定客户端基线单独维护，不直接使用此增补工作树 UI。当前 Deck 的模型高级设置仍用旧 `provider-models-save`，v0.4.3 改用 `provider-detail`／`provider-save` 后，该入口需要另行适配；本轮不扩大远程配置或密钥授权。

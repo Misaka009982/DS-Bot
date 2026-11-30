@@ -138,7 +138,8 @@ test('共享实时状态传播增补授权撤销，能力消失时清除旧权�
   const allowed = { schema: 1, fullMessages: true, terminals: { read: true, write: true } }
   const refused = { schema: 1, fullMessages: false, terminals: { read: false, write: false } }
   assert.deepEqual(diffLiveRosterFields({ extras: refused }, { extras: allowed }), { extras: refused })
-  assert.deepEqual(diffLiveRosterFields({}, { extras: allowed }), { extras: null })
+  assert.deepEqual(diffLiveRosterFields({ extras: null }, { extras: allowed }), { extras: null })
+  assert.deepEqual(diffLiveRosterFields({}, { extras: allowed }), {})
   assert.deepEqual(diffLiveRosterFields({ extras: refused }, { extras: structuredClone(refused) }), {})
 })
 

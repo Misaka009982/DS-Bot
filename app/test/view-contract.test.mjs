@@ -54,6 +54,7 @@ const DSH_SLOT_HOOK_REASONS = {
 
 const DESKTOP_HOOK_ALLOWLIST = {
   ...DSH_SLOT_HOOK_REASONS,
+  useExtraToolGroups: '仅插件原生 tool-call 槽按 Session 的 ChatSnapshot 注入；桌面使用 SessionTranscript 和 ChatRows，不具备该原生节点源。',
   useFrame: 'Supplied by app/ui/src/app.js as useOwnFrame rather than createTeam().hooks.',
   useSidebarPref: 'Supplied by app/ui/src/app.js as useOwnSidebarPref rather than createTeam().hooks.',
   useSettingsShellHeld: 'Plugin-only DSH SettingsShell seat state; desktop renders SettingsDialog directly in Overlays.',
@@ -449,6 +450,7 @@ async function instantiatePluginFace() {
   const mod = { exports: {} }
   const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} }
   let capturedFace = null
+  let toolInject
   const fakeSource = value => ({ getSnapshot: () => value, subscribe: () => () => {} })
   const fakeCtx = {
     effect: (fn) => { try { fn() } catch { /* ignore non-face DOM effects */ } return () => {} },
@@ -457,7 +459,7 @@ async function instantiatePluginFace() {
     get: () => undefined,
     sessions: {
       list: fakeSource({ ids: [], byId: {} }),
-      binding: () => undefined,
+      binding: id => id === 'contract-session' ? { id } : undefined,
       refresh: async () => {},
       refreshProjections: async () => {},
     },
@@ -476,6 +478,7 @@ async function instantiatePluginFace() {
         if (opts.name === 'shell.overlay' && opts.id === 'bot' && typeof opts.inject === 'function') {
           capturedFace = opts.inject()
         }
+        if (opts.name === 'conversation.chat.node' && opts.key === 'tool-call') toolInject = opts.inject
         return () => {}
       },
     },
@@ -565,9 +568,13 @@ async function instantiatePluginFace() {
   runInNewContext(outputFiles[0].text, sandbox)
   mod.exports.apply(fakeCtx)
   assert.ok(capturedFace, 'plugin apply(ctx) must register shell.overlay "bot" with a face injector')
+  assert.equal(typeof toolInject, 'function', '原生工具节点必须登记按会话注入器')
+  const toolFace = toolInject('contract-session')
+  assert.equal(typeof toolFace.hooks?.extraToolGroups?.getSnapshot, 'function', '原生工具分组必须提供实际快照源')
+  assert.equal(typeof toolFace.hooks?.extraToolGroups?.subscribe, 'function', '原生工具分组必须订阅节点更新')
   return {
     actions: new Set(Object.keys(capturedFace.actions).filter(key => capturedFace.actions[key] !== undefined)),
-    hooks: new Set(Object.keys(capturedFace.hooks).map(key => `use${key[0].toUpperCase()}${key.slice(1)}`)),
+    hooks: new Set(Object.keys({ ...capturedFace.hooks, ...toolFace.hooks }).map(key => `use${key[0].toUpperCase()}${key.slice(1)}`)),
   }
 }
 
