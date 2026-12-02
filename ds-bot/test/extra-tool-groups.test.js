@@ -62,6 +62,14 @@ test('历史页只合并连续同会话的工具，不跨正文、事件或会�
   assert.equal(uniqueTools([row(1).tools[0], { ...row(1).tools[0], ok: true }, row(1, 'part', 10).tools[0]]).length, 2)
   assert.equal(uniqueTools([{ name: 'read' }, { name: 'read' }]).length, 2)
 })
+test('历史工具分组接受上游空页和无效行，不影响有效正文及工具顺序', () => {
+  assert.deepEqual(groupToolRows(undefined), [])
+  assert.deepEqual(groupToolRows(null), [])
+  const steps = { kind: 'steps', sessionId: 's', tools: [{ name: 'read', callId: 'c' }] }
+  const message = { kind: 'bot', text: '已完成' }
+  assert.deepEqual(groupToolRows([null, steps, undefined, message]), [null, steps, undefined, message])
+})
+
 test('标题只取真实路径和说明，未提供目的时仅显示工具类别，不从命令猜任务', () => {
   assert.equal(toolPresentation('read', '{"file_path":"inkos/runner.ts"}').filePath, 'inkos/runner.ts')
   assert.equal(toolPresentation('bash', '{"command":"git status"}').description, undefined)

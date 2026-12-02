@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -94,6 +94,30 @@ async function setup({ state = team(), secret, beforeLoad } = {}) {
     },
   }
 }
+
+test('学习授权在保存队列等待后撤销，不提交能力且可以重新授权后保存', async t => {
+  const env = await setup()
+  t.after(() => env.dispose())
+  const save = env.rt.save
+  let allowed = true
+  const check = () => {
+    if (!allowed) throw Object.assign(new Error('设备审批权限已撤销'), { code: 'bot/refused' })
+  }
+  env.rt.save = options => save(options?.stage ? { ...options, stage: () => {
+    allowed = false
+    return options.stage()
+  } } : options)
+  const skill = { name: 'learned-check', kind: 'skill', description: '检查报告', content: '核对报告中的引用。' }
+  const write = () => env.rt.capabilitySave(skill, { botId: 'worker', ui: false, check })
+  await assert.rejects(write(), { code: 'bot/refused' })
+  assert.equal(env.rt.state.capabilities.items[skill.name], undefined)
+  assert.equal(JSON.parse(readFileSync(join(env.home, 'state.json'), 'utf8')).capabilities?.items?.[skill.name], undefined)
+  env.rt.save = save
+  allowed = true
+  await write()
+  assert.equal(env.rt.state.capabilities.items[skill.name].content, skill.content)
+  assert.equal(JSON.parse(readFileSync(join(env.home, 'state.json'), 'utf8')).capabilities.items[skill.name].content, skill.content)
+})
 
 test('capability names use the MCP and skill validator intersection', () => {
   assert.equal(validateCapabilityName('a'), 'a')

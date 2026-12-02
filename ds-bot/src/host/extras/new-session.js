@@ -53,7 +53,7 @@ export function install(rt) {
   }
 
   // 只替换上下文准备步骤，交接锁、迟到消息、定时任务与重启恢复仍由 parts 管理。
-  rt.extraMoveToFreshPart = async (agent, job, signal, forward, restore) => {
+  rt.extraMoveToFreshPart = async (agent, job, signal, forward, restore, removeForMove) => {
     const bot = rt.botOf(job.botId)
     const check = () => {
       if (signal.aborted) throw signal.reason
@@ -112,7 +112,7 @@ export function install(rt) {
         try { restore(agent, [...carry, ...job.carry.splice(0)]) } catch {}
         throw error
       }
-      for (const message of held) agent.inbox.remove(message.id)
+      removeForMove(agent, held)
       for (let late = job.carry.splice(0); late.length > 0; late = job.carry.splice(0)) {
         await forward(job, late, freshId).catch(error => {
           job.kept = true

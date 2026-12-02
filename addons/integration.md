@@ -2,8 +2,8 @@
 
 ## 固定基线
 
-- 正式版本：`0.4.3`（`Fei-Craft/DS-Bot`）。
-- 完整提交：`5a9dc8d3dc9e2dc22679a97e7028476ace62640c`。
+- 正式版本：`0.4.5`（`Fei-Craft/DS-Bot`）。
+- 完整提交：`eafb1caa20a3861c831c54733ba784d9d2138def`。
 - 增补版本／发布 tag／包版本：统一由 `manifest.json` 记录，禁止猜测最新版。
 - 依赖锁文件沿用选定的上游正式提交，不修改 DSH 安装文件或用户的 `.dsh` 数据。
 
@@ -11,11 +11,12 @@
 
 相似功能优先使用上游实现；与用户已确认需求不一致时，只保留必要的增补差异，不用旧补丁覆盖上游新机制。
 
-| 功能 | v0.4.3 的处理 |
+| 功能 | v0.4.5 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
 | Bot 协作、群目标、隐藏工作 | `coordination-db.js`、`dsh-adapter.js`、`resume.js`、`bot-tasks.js`、`groups.js`、`goals.js`、`steer.js` 和 `agent-commands.js` 沿用上游；增补通过现有数据库查询等待，不接入旧 `extraKeepForeground` 例外 |
-| 目标与新建会话 | 上游仍只支持群目标、普通换段保留上下文；保留用户要求的仅有效 `steer` 私聊目标和显式干净新建入口，复用上游切段锁、转交及恢复，并保留 `agentPreset` |
+| 消息发送与旧后台任务 | 完全沿用上游主对话内 queue／steer 及隐藏委派保护，移除增补默认方式和覆盖模块；旧 Bot 后台任务按上游保留只读历史，退役工具不重新注册 |
+| 目标与新建会话 | 保留用户显式启动的私聊目标和干净新建入口；目标不再限制消息方式，复用上游空闲状态、切段锁、转交及恢复，保留 `agentPreset` |
 | 聊天与工具 | 保留上游桌面 Session 分页、订阅、输入框与专用卡片；普通工具继续按用户要求默认收成一条总数、单项标题、命令与输出三层。群聊增补订阅与上游一样只在群聊且有 feed 时启用 |
 | 聊天附件 | 桌面保留上游 `stage-file`／`send`；远程增补只补分片、配对设备归属和提交状态查询，最终发送继续复用上游 `sendUser` 与 DSH `fileUploads` |
 | 工作区、终端及委派 | 上游桌面实现保持原样；其 `workspace-*`／`terminal-*`／`session-*` 是本机端点。远程继续使用增补协议、真实父子归属、受限根和逐设备读写授权，不放开上游本机端点 |
@@ -25,7 +26,7 @@
 
 | 目录／文件 | 职责 |
 | --- | --- |
-| `ds-bot/src/host/extras/settings.js`、`prompt.js` | 模式校验和每次用户输入的异步模式上下文 |
+| `ds-bot/src/host/extras/settings.js` | 归档默认和 Bot 继承校验；消息方式旧字段只从投影剔除，不参与运行 |
 | `ds-bot/src/host/extras/write-settings.js`、`access.js` | 串行设置保存、失败回退与设备消息授权 |
 | `ds-bot/src/host/extras/new-session.js`、`ds-bot/src/client/extras/new-session.js` | Manage 中确认新建干净私聊；保留 Bot 设置／记忆和旧历史，复用原切段交接及恢复 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
@@ -50,7 +51,7 @@
 | 文件 | 必要接入 |
 | --- | --- |
 | `ds-bot/index.js` | 安装一个 `extras` 模块，保留上游模块顺序 |
-| `host/turns.js` | 在上游已有的 prompt 适配处传入新请求模式；结算后通知私聊目标，停止入口冻结后续目标续跑；阻塞绑定失败会话／轮次／事件，同来源后续成功才清理并记录 recovery，不修改 DSH |
+| `host/turns.js` | 结算后通知私聊目标，停止入口冻结后续续跑；阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery；保留上游事件轮次和空值处理 |
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
 | `host/remote.js` | Gateway 不得冒充已配对设备，不得修改电脑授权 |
@@ -63,7 +64,7 @@
 | `client/command-actions.js` | `extras.privateGoal.schema:1` 时，私聊裸 `/goal` 打开目标设置；群入口不变 |
 | `host/prompt.js` | 主 Bot 先暂停并取得回执，再新建干净会话；禁止盲目重试、重放非幂等任务或把切换成功当作故障恢复 |
 | `shared/browser-endpoints.js`、`shared/remote-endpoints.js` | 按上游权限分类逐项登记增补端点；团队默认、委派、历史 diff 与资源读写分别验权，完整消息不授予终端／文件／学习审批权限，不放开原本机端点或 DSH Agent 浏览器权限 |
-| `client/settings.js` | 通用 → 基础插入默认消息发送方式与默认归档开关，不依赖 DSH 是否注册 `composer-enter` 插槽 |
+| `client/settings.js` | 通用 → 基础只插入默认归档开关，消息方式使用上游入口 |
 | `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，Manage 插入新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
 | `client/team-core/actions.js` | 设置、当前 Session 新建请求、后台任务读取及固定的用户终端清理端点；`team-actions.js` 保留上游兼容导出 |
 | `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权 |
@@ -85,9 +86,9 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 资源权限更改会轮换设备资源代次、关闭读取会同时关闭写入；消息授权保持独立。句柄、保存回执和终端输入序号都绑定身份，不得在断线、撤销或切换目标后自动重放。用户终端存活时保留归档保护，换段或删除配对后仍可在电脑明确清理；关闭面板不结束进程。
 
-团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `messageMode` 和 `autoArchive`；回包能力为 `extras.defaults: { schema: 1, messageMode, autoArchive }`。消息优先级是团队显式值 → 输入框原模式（缺省 queue）。Bot 单独方式已移除：旧 `bot.extras.messageMode` 不再参与发送和目标判断，`extra-bot-set` 对该字段明确返回 `bot/invalid`；状态投影也移除该字段，使旧客户端按团队默认判断。保存 Bot 归档时顺带清理废弃字段，读取状态不写入存储。
+团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `autoArchive`；回包为 `extras.defaults: { schema: 1, autoArchive }`。全局和 Bot 的旧 `messageMode` 不再参与发送或目标判断，也不回传；两个设置端点写入该字段均返回 `bot/invalid`。保存归档时清理对应废弃字段，失败回退原值；读取不写入存储。
 
-团队消息初值为 `inherit`（使用 DSH 默认值），保持未配置时的原发送行为；此时上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 控制运行时的 Enter 和组合键选择。显式团队 queue／steer 仍统一传入真实 prompt。前台／隐藏工作隔离采用上游规则，不修改已有排队消息或群聊、任务、协作、定时输入。
+消息完全采用上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 和输入框传入的 mode，不保留发送包装或异步模式上下文。前台／隐藏委派隔离、旧任务只读和真实 queue／steer 行为均采用 v0.4.5；不改已有队列、群聊、协作和定时输入。
 
 归档默认关闭，Bot 的显式 `true`／`false` 优先；缺失或 `null` 跟随团队默认，Web 和手机可恢复“跟随基础设置”。取消原来“选择 queue 就隐式开启归档”的关联，旧的显式归档设置保持不变；原本只靠 queue 隐式开启的 Bot 会跟随默认关闭，需要在通用基础启用默认或单独开启。仍只处理超过 24 小时的已结束旧段，执行前重新核对当前有效开关和原运行保护，不删除历史。保存失败回退，普通默认值不能混写设备授权或权限字段。
 
@@ -97,7 +98,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 服务器扫码名称复用仅电脑本机可调用的 `phone-set`，不新增远程端点。可选 `serverName` 保存在现有 `phone.json`；空值删除覆盖并回退 `hostname()`，读取视图始终提供字符串 `phone.serverName`，旧服务器没有该字段时隐藏编辑入口。上限沿用配对／握手的 64 个 UTF-16 代码单元；名称不参与身份或授权判断，不更新手机已保存的名称。名称保存失败恢复原内存值，已有二维码只更新名称而不另开配对窗口或延长有效期。
 
-私聊目标由 `extra-goal-control` 按目标编号、当前会话和 revision 修改，目标保存在 `bot.extras.goal`，通过 `extras.privateGoal.schema:1` 宣告入口。只有通用基础的统一消息方式为 `steer` 才能启动、恢复和续跑；旧 Bot 单独方式不再生效。切离 `steer` 先冻结并暂停，切回后手动恢复。模式变更期间也拒绝并发启动，避免旧模式检查通过后在新模式中投递。正常换段保留；停止、手动新建与重启暂停；只有有待续跑事项且当前私聊不存在其他待处理工作时才追加目标提示。`bot_goal` 只能更新当前私聊已有目标，不能替用户开启或恢复。具体状态、并发保护和验收见 [private-goal.md](private-goal.md)。
+私聊目标由 `extra-goal-control` 按目标编号、当前会话和 revision 修改，保存在 `bot.extras.goal`，通过 `extras.privateGoal.schema:1` 宣告入口。1.5.0 起启动、恢复和续跑与消息方式无关；旧配置不参与判断。正常换段保留，停止、手动新建与重启暂停；只有待续跑且当前私聊没有其他待处理工作才追加提示。`bot_goal` 只能更新当前私聊已有目标，不能替用户开启或恢复。具体状态、并发保护和验收见 [private-goal.md](private-goal.md)。
 
 资源读取续轮补齐三处契约：工具列表按实际调用序号消除重复事件、结果按调用区间关联，真实参数中的短说明仅在密钥保护就绪时脱敏投影；内部协作只为原交换账本中仍可核对且非私密的 Bot 对附加 `exchange`；工作区声明 `readOnlyPreview:true`，`extra-workspace-read` 的可选 `readOnly:true` 不分配编辑回执。终端关闭同时等待输出排空和 `done`，避免关闭回包缺少迟到退出事实。
 
