@@ -30,10 +30,11 @@ test('团队默认只合并合法字段，保存失败回退且不改 Bot 独立
   const { rt, bot } = runtime()
   bot.extras = { messageMode: 'queue', autoArchive: false }
   const access = { device: { fullMessages: true, identityKey: 'key', pairedAt: 10 } }
-  rt.state.extras = { deviceAccess: access }
-  await rt.extraSettings('extra-defaults-set', { messageMode: 'steer' })
+  rt.state.extras = { deviceAccess: access, defaults: { messageMode: 'steer' } }
+  await assert.rejects(rt.extraSettings('extra-defaults-set', { messageMode: 'queue' }), { code: 'bot/invalid' })
+  assert.deepEqual(rt.state.extras.defaults, { messageMode: 'steer' })
   await rt.extraSettings('extra-defaults-set', { autoArchive: true })
-  assert.deepEqual(rt.state.extras.defaults, { messageMode: 'steer', autoArchive: true })
+  assert.deepEqual(rt.state.extras.defaults, { autoArchive: true })
   assert.equal(rt.state.extras.deviceAccess, access)
   assert.deepEqual(bot.extras, { messageMode: 'queue', autoArchive: false })
   const previous = rt.state.extras

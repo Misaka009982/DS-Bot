@@ -3,13 +3,11 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { SOURCE_KIND } from '../constants.js'
 import { output } from '../tools.js'
-import { messageMode } from './settings.js'
 import { pendingCoordination } from './pending-work.js'
 
 const failure = (code, message) => Object.assign(new Error(message), { code })
 const FINAL = new Set(['complete', 'stopped'])
 const ROLE = 'private-goal'
-const MODE_REASON = '私聊目标仅支持 steer；请设为 steer 后手动恢复目标。'
 const queued = agent => [...(agent?.inbox?.nextStep ?? []), ...(agent?.inbox?.nextTurn ?? [])]
 const isWake = message => message?.source?.kind === SOURCE_KIND && message.source.role === ROLE
 const text = (value, limit, label) => {
@@ -42,8 +40,7 @@ export function install(rt) {
     const bot = rt.botOf(rt.selfOf(id))
     return bot && rt.chatOf(bot.id) === id && !rt.groupOwners.has(id) && !rt.taskOwners.has(id) ? bot : undefined
   }
-  const steer = bot => messageMode(undefined, rt.state.extras?.defaults) === 'steer' && rt.extraGoalModePending?.(bot?.id) !== true
-  const active = bot => !stopped && goalOf(bot)?.status === 'active' && goalOf(bot).activation === activation && !held.has(bot.id) && steer(bot)
+  const active = bot => !stopped && goalOf(bot)?.status === 'active' && goalOf(bot).activation === activation && !held.has(bot.id)
   const checkWrite = () => {
     if (stopped) throw failure('bot/refused', '插件已卸载。')
     const reason = rt.readOnly()
@@ -114,7 +111,6 @@ export function install(rt) {
     const goal = goalOf(bot)
     if (!goal) return null
     const { activation: _activation, runId: _runId, ...view } = goal
-    if (goal.status === 'active' && !steer(bot)) return { ...view, status: 'paused', reason: MODE_REASON }
     if (goal.status === 'active' && goal.activation !== activation) return { ...view, status: 'paused', reason: '宿主已重启，请确认现场后恢复目标。' }
     if (goal.status === 'active' && held.has(bot.id)) return { ...view, status: 'blocked', reason: '目标已停止自动推进，请核对状态后恢复。' }
     return view
@@ -148,7 +144,6 @@ export function install(rt) {
     if (action === 'pause' || action === 'stop') { held.add(bot.id); pending.delete(bot.id) }
     return serial(async () => {
       check()
-      if (['start', 'resume'].includes(action) && !steer(bot)) throw failure('bot/refused', MODE_REASON)
       const current = goalOf(bot)
       if (action === 'start') {
         if (current && !FINAL.has(current.status)) throw failure('bot/busy', '已有目标，请先终止或完成它。')
@@ -186,7 +181,6 @@ export function install(rt) {
       let goal = goalOf(bot)
       if (goal?.status !== 'active') continue
       if (goal.activation !== activation) { await stopAuto(bot, 'paused', '宿主已重启，请确认现场后恢复目标。'); continue }
-      if (!steer(bot)) { await stopAuto(bot, 'paused', MODE_REASON); continue }
       if (!active(bot)) continue
       const id = rt.chatOf(bot.id)
       if (sessions.get(bot.id) !== id) {

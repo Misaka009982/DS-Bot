@@ -1741,7 +1741,7 @@ export function install(rt) {
     let sessionId = ownThreadTarget(ref, past)
       ?? (room !== undefined ? rt.sessionOfRoom(room)
         : past !== undefined ? rt.sessionOfRoom(rt.roomOf(past.roomId)) : ref)
-    const mode = rt.extraMessageMode?.(sessionId, requestedMode) ?? (requestedMode === 'steer' ? 'steer' : 'queue')
+    const mode = requestedMode === 'steer' ? 'steer' : 'queue'
     const ownerBotId = rt.chatOwners.get(sessionId)
     const admittedBefore = await rt.findAdmittedForSend?.({ ref, sessionId, requestId, callerSupplied })
     if (admittedBefore?.admitted === true) {

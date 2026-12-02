@@ -1,6 +1,5 @@
-import { messageMode, remotePermissionError } from './settings.js'
+import { remotePermissionError } from './settings.js'
 import { fullMessagesAllowed, learningApprovalAllowed, remoteExtras } from './access.js'
-import { install as installPrompt } from './prompt.js'
 import { install as installArchive } from './archive.js'
 import { install as installSettings } from './write-settings.js'
 import { install as installTools } from './tools.js'
@@ -23,7 +22,6 @@ export const EXTRA_ENDPOINTS = new Set([...READS, ...ATTACHMENT_WRITES, ...RESOU
 const failure = (code, message) => Object.assign(new Error(message), { code })
 
 export function install(rt) {
-  installPrompt(rt)
   installArchive(rt)
   installSettings(rt)
   installTools(rt)
@@ -49,15 +47,9 @@ export function install(rt) {
   const delegationView = read => rt.extraDelegationsAvailable()
     ? { delegations: { schema: 1, read } } : {}
   const delegationDenial = 'Allow full messages for this paired device on the computer before reading delegations'
-  const botFor = sessionId => rt.chatOwners.has(sessionId) && !rt.groupOwners.has(sessionId) && !rt.taskOwners.has(sessionId)
-    ? rt.botOf(sessionId) ?? rt.botOf(rt.selfOf(sessionId)) : undefined
-  rt.extraMessageMode = (sessionId, requested) => {
-    const bot = botFor(sessionId)
-    return messageMode(requested, bot === undefined ? undefined : rt.state.extras?.defaults)
-  }
   rt.extraBotView = bot => {
     const extras = { ...bot.extras }
-    // 旧客户端也只看到统一方式，避免废弃覆盖影响目标模式和设置显示。
+    // 不向旧客户端回传废弃的发送覆盖；读取不改写持久配置。
     delete extras.messageMode
     if (extras.goal) extras.goal = rt.extraGoalView(bot)
     return extras
@@ -98,8 +90,7 @@ export function install(rt) {
     return undefined
   }
   rt.extraView = () => ({ schema: 1, baseline: '0.4.0', newSession: true, privateGoal: { schema: 1 }, learningApproval: { schema: 1, allowed: true }, remotePermissions: rt.state.extras?.remotePermissions === true,
-    defaults: { schema: 1, messageMode: ['queue', 'steer'].includes(rt.state.extras?.defaults?.messageMode) ? rt.state.extras.defaults.messageMode : 'inherit',
-      autoArchive: rt.state.extras?.defaults?.autoArchive === true },
+    defaults: { schema: 1, autoArchive: rt.state.extras?.defaults?.autoArchive === true },
     fullMessages: true, ...(rt.extraAttachmentsView() ? { attachments: rt.extraAttachmentsView() } : {}), toolChanges: { schema: 1, read: true }, archive: rt.extraArchiveStatus?.() ?? null, ...delegationView(true), ...resourceView(true) })
   rt.isExtraRead = endpoint => READS.has(endpoint)
   rt.isExtraEndpoint = endpoint => EXTRA_ENDPOINTS.has(endpoint)

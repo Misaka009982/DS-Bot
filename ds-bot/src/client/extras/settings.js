@@ -17,9 +17,6 @@ export function DefaultExtras({ roster, actions, run, Row, Switch }) {
   }
   const disabled = busy || Boolean(roster.readOnly)
   return [
-    h(Row, { key: 'message-default', label: text('Default message delivery'), hint: text('Applies to all Bots. Use DSH default to follow the composer mode, including Enter while running.'), stack: true },
-      h('select', { className: 'bt-input', value: defaults.messageMode, disabled, 'aria-label': text('Default message delivery'), onChange: event => save({ messageMode: event.target.value }) },
-        [['inherit', 'Use DSH default'], ['queue', 'Queue — wait for the turn'], ['steer', 'Steer — join the current turn']].map(([id, label]) => h('option', { key: id, value: id }, text(label))))),
     h(Row, { key: 'archive-default', label: text('Archive inactive sessions by default'), hint: text('Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.') },
       h(Switch, { label: text('Archive inactive sessions by default'), on: defaults.autoArchive === true, disabled, onChange: autoArchive => save({ autoArchive }) })),
   ]

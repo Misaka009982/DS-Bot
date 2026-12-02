@@ -124,12 +124,12 @@ test('增补新建会话传入用户确认的 Session，成功后刷新团队状
   assert.equal(pulls(), 1)
 })
 
-test('全局默认消息方式与归档通过固定接口保存，并刷新团队状态', async () => {
+test('默认归档通过固定接口保存，并刷新团队状态', async () => {
   const { actions, sent, pulls } = bench()
-  await actions.extraSetDefaults({ messageMode: 'steer' })
+  await actions.extraSetDefaults({ autoArchive: false })
   await actions.extraSetDefaults({ autoArchive: true })
   assert.deepEqual(sent, [
-    ['extra-defaults-set', { messageMode: 'steer' }],
+    ['extra-defaults-set', { autoArchive: false }],
     ['extra-defaults-set', { autoArchive: true }],
   ])
   assert.equal(pulls(), 2)

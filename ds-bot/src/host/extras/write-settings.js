@@ -1,4 +1,4 @@
-import { cleanBotExtras, cleanDefaults, messageMode } from './settings.js'
+import { cleanBotExtras, cleanDefaults } from './settings.js'
 import { randomUUID } from 'node:crypto'
 import { cleanResourceGrant } from './resources.js'
 
@@ -8,13 +8,7 @@ const failure = (code, message) => Object.assign(new Error(message), { code })
 export function install(rt) {
   let writing = Promise.resolve()
   let authorizationPending = false
-  let modeChangePending = false
   rt.extraAuthorizationPending = () => authorizationPending
-  rt.extraGoalModePending = () => modeChangePending
-  const pauseForMode = (bot, defaults) => {
-    if (messageMode(undefined, defaults) === 'steer') return undefined
-    return rt.extraPauseGoal?.(bot.id, '私聊目标仅支持 steer；请设为 steer 后手动恢复目标。')
-  }
   rt.extraSettings = (endpoint, body, check = () => {}) => {
     const run = writing.then(async () => {
       await rt.load()
@@ -43,15 +37,9 @@ export function install(rt) {
       }
       if (endpoint === 'extra-defaults-set') {
         const patch = cleanDefaults(body)
-        if (Object.hasOwn(patch, 'messageMode')) {
-          const defaults = { ...record(rt.state.extras?.defaults), ...patch }
-          modeChangePending = messageMode(undefined, defaults) !== messageMode(undefined, rt.state.extras?.defaults)
-          // 先冻结所有目标再保存统一方式；切回 steer 仍须手动恢复。
-          await Promise.all(Object.values(rt.state.bots ?? {}).map(bot => pauseForMode(bot, defaults)))
-          checkWrite()
-        }
         const previous = rt.state.extras
         const next = { ...record(previous), defaults: { ...record(previous?.defaults), ...patch } }
+        delete next.defaults.messageMode
         rt.state.extras = next
         try { await rt.save({ required: true }) } catch (error) {
           if (rt.state.extras === next) {
@@ -105,7 +93,7 @@ export function install(rt) {
         throw error
       } finally { authorizationPending = false }
       return rt.extraView()
-    }).finally(() => { modeChangePending = false })
+    })
     writing = run.catch(() => {})
     return run
   }

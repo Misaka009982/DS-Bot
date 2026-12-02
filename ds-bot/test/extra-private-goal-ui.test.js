@@ -28,8 +28,8 @@ function setup({ supported = true, readonly = false, save = async () => ({}) } =
   const module = { exports: {} }
   runInNewContext(outputFiles[0].text, { module, exports: module.exports, require: () => react })
   const requests = [], runs = [], errors = []
-  const bot = { id: 'b', sessionId: 's', extras: { messageMode: 'steer' } }
-  const roster = { readOnly: readonly ? '只读' : null, extras: supported ? { privateGoal: { schema: 1 }, defaults: { schema: 1, messageMode: 'steer' } } : {} }
+  const bot = { id: 'b', sessionId: 's', extras: {} }
+  const roster = { readOnly: readonly ? '只读' : null, extras: supported ? { privateGoal: { schema: 1 } } : {} }
   const actions = { extraGoalControl: body => { requests.push(JSON.parse(JSON.stringify(body))); return save(body) } }
   const render = () => {
     slot = 0
@@ -61,21 +61,14 @@ test('旧服务器不显示目标，空值及只读状态不能启动', () => {
   assert.equal(locked.requests.length, 0)
 })
 
-test('目标只按统一基础 steer 放行，旧 Bot 模式不改变启动和恢复条件', () => {
+test('目标启动和恢复不再依赖消息方式，缺省及旧 queue 配置均可用', () => {
   const ui = setup(); enter(ui, '目标', '整理资料'); enter(ui, '验收标准', '资料有来源')
-  ui.roster.extras.defaults.messageMode = 'queue'
-  assert.equal(button(ui, '启动目标').props.disabled, true)
-  button(ui, '启动目标').props.onClick(); assert.equal(ui.requests.length, 0)
-  ui.roster.extras.defaults.messageMode = 'inherit'
-  assert.equal(button(ui, '启动目标').props.disabled, true)
-  ui.roster.extras.defaults.messageMode = 'steer'
+  assert.equal(button(ui, '启动目标').props.disabled, false)
+  ui.roster.extras.defaults = { schema: 1, messageMode: 'queue' }
   ui.bot.extras.messageMode = 'queue'
   assert.equal(button(ui, '启动目标').props.disabled, false)
   ui.bot.extras.goal = { ...currentGoal(), status: 'paused' }
   assert.equal(button(ui, '恢复目标').props.disabled, false)
-  ui.roster.extras.defaults.messageMode = 'queue'
-  assert.equal(button(ui, '恢复目标').props.disabled, true)
-  button(ui, '恢复目标').props.onClick(); assert.equal(ui.requests.length, 0)
   assert.equal(button(ui, '终止目标').props.disabled, false)
 })
 

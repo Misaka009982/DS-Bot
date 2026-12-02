@@ -75,7 +75,7 @@ test('学习审批开关紧邻完整消息，独立保存且连续点击只提�
   assert.equal(nodes(readOnly.render(), 'switch')[0].props.disabled, true)
 })
 
-test('通用基础总能显示团队默认入口，旧服务器隐藏且保存期间拒绝重复操作', async () => {
+test('通用基础仅保留默认归档入口，旧服务器隐藏且保存期间拒绝重复操作', async () => {
   const source = readFileSync(new URL('../src/client/settings.js', import.meta.url), 'utf8')
   const start = source.indexOf("key: 'basics'")
   const end = source.indexOf('h(LocationsSection', start)
@@ -83,19 +83,14 @@ test('通用基础总能显示团队默认入口，旧服务器隐藏且保存�
   assert.ok(source.slice(start, end).includes('h(DefaultExtras, { roster, actions, run, Row: SetRow, Switch })'))
   assert.equal(component('DefaultExtras', { supported: false }).render(), null)
   const ui = component('DefaultExtras')
-  const select = nodes(ui.render(), 'select')[0]
-  assert.equal(select.props.value, 'steer')
-  assert.deepEqual(nodes(select, 'option').map(option => option.props.value), ['inherit', 'queue', 'steer'])
-  select.props.onChange({ target: { value: 'queue' } })
-  select.props.onChange({ target: { value: 'steer' } })
-  assert.equal(nodes(ui.render(), 'select')[0].props.disabled, true)
-  await Promise.all(ui.runs)
-  assert.deepEqual(plain(ui.requests), [['defaults', { messageMode: 'queue' }]])
+  assert.equal(nodes(ui.render(), 'select').length, 0, '旧默认消息方式也不显示')
   const toggle = nodes(ui.render(), 'switch')[0]
   assert.equal(toggle.props.on, true)
   toggle.props.onChange(false)
+  toggle.props.onChange(true)
+  assert.equal(nodes(ui.render(), 'switch')[0].props.disabled, true)
   await Promise.all(ui.runs)
-  assert.deepEqual(plain(ui.requests.at(-1)), ['defaults', { autoArchive: false }])
+  assert.deepEqual(plain(ui.requests), [['defaults', { autoArchive: false }]])
 })
 
 test('Bot 不再显示消息方式，归档仍可跟随默认或单独覆盖', async () => {
@@ -120,12 +115,12 @@ test('Bot 不再显示消息方式，归档仍可跟随默认或单独覆盖', a
 
 test('只读禁止修改，保存失败保留服务器原默认并可再次操作', async () => {
   const locked = component('DefaultExtras', { readOnly: true }).render()
-  assert.equal(nodes(locked, 'select')[0].props.disabled, true)
+  assert.equal(nodes(locked, 'select').length, 0)
   assert.equal(nodes(locked, 'switch')[0].props.disabled, true)
   const ui = component('DefaultExtras', { save: async () => { throw new Error('保存失败') } })
-  nodes(ui.render(), 'select')[0].props.onChange({ target: { value: 'queue' } })
+  nodes(ui.render(), 'switch')[0].props.onChange(false)
   await Promise.all(ui.runs)
   assert.deepEqual(ui.errors, ['保存失败'])
-  assert.equal(nodes(ui.render(), 'select')[0].props.value, 'steer')
-  assert.equal(nodes(ui.render(), 'select')[0].props.disabled, false)
+  assert.equal(nodes(ui.render(), 'switch')[0].props.on, true)
+  assert.equal(nodes(ui.render(), 'switch')[0].props.disabled, false)
 })

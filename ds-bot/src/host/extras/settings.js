@@ -1,18 +1,12 @@
-const MODES = new Set(['queue', 'steer'])
 const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
 const refused = message => ({ code: 'bot/refused', message, details: {} })
 
-function cleanSettings(value, allowMessageMode) {
+export function cleanBotExtras(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('Extra settings must be an object')
   const out = {}
   for (const key of Object.keys(value)) {
-    if (key === 'messageMode' && !allowMessageMode) throw invalid('Bot 单独消息发送方式已移除，请在通用 → 基础设置。')
-    if (key !== 'messageMode' && key !== 'autoArchive') throw invalid('Unknown extra setting')
-  }
-  if (Object.hasOwn(value, 'messageMode')) {
-    const mode = value.messageMode
-    if (mode !== null && mode !== 'inherit' && !MODES.has(mode)) throw invalid('Choose queue or steer')
-    out.messageMode = MODES.has(mode) ? mode : null
+    if (key === 'messageMode') throw invalid('增补消息发送方式已移除，请使用上游输入框的排队或插话。')
+    if (key !== 'autoArchive') throw invalid('Unknown extra setting')
   }
   if (Object.hasOwn(value, 'autoArchive')) {
     if (value.autoArchive !== null && value.autoArchive !== 'inherit' && typeof value.autoArchive !== 'boolean') throw invalid('Choose on, off or inherit for auto archive')
@@ -21,18 +15,10 @@ function cleanSettings(value, allowMessageMode) {
   return out
 }
 
-export const cleanBotExtras = value => cleanSettings(value, false)
-
 export function cleanDefaults(value) {
-  const out = cleanSettings(value, true)
-  if (Object.keys(out).length === 0 || Object.hasOwn(out, 'autoArchive') && typeof out.autoArchive !== 'boolean') throw invalid('Choose a default message mode or archive state')
+  const out = cleanBotExtras(value)
+  if (typeof out.autoArchive !== 'boolean') throw invalid('Choose a default archive state')
   return out
-}
-
-export function messageMode(requested, defaults) {
-  if (requested !== undefined && requested !== null && !MODES.has(requested)) throw invalid('Choose queue or steer')
-  if (MODES.has(defaults?.messageMode)) return defaults.messageMode
-  return MODES.has(requested) ? requested : 'queue'
 }
 
 export const autoArchive = (settings, defaults) => typeof settings?.autoArchive === 'boolean' ? settings.autoArchive : defaults?.autoArchive === true

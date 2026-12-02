@@ -205,7 +205,7 @@ export interface TeamState {
   botTails?: Record<string, { lastAt?: number; lastBotAt?: number; latestTurn?: number; preview?: string }>
   exchangeTurns?: Record<string, number[]>
   prefs?: { theme?: string; accent?: string; layout?: string; width?: number; flatWidth?: number; enterToSend?: boolean; motion?: string; effects?: string }
-  extras?: { schema: number; baseline?: string; remotePermissions?: boolean; fullMessages?: boolean; defaults?: { schema: number; messageMode: 'inherit' | 'queue' | 'steer'; autoArchive: boolean } }
+  extras?: { schema: number; baseline?: string; remotePermissions?: boolean; fullMessages?: boolean; defaults?: { schema: number; autoArchive: boolean } }
 }
 
 /** A card as the computer keeps it: `view` is the root node of the blueprint. */
