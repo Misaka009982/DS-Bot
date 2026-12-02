@@ -6,9 +6,9 @@
     "tag": "v0.4.5",
     "commit": "eafb1caa20a3861c831c54733ba784d9d2138def"
   },
-  "addonVersion": "1.5.0",
-  "packageVersion": "0.4.5-addons.1",
-  "releaseTag": "addons-v0.4.5-1.5.0",
+  "addonVersion": "1.5.1",
+  "packageVersion": "0.4.5-addons.2",
+  "releaseTag": "addons-v0.4.5-1.5.1",
   "packageName": "ds-bot",
   "nodeVersion": "24",
   "generated": ["ds-bot/client.js", "ds-bot/link.js", "ds-bot/office.js"],
