@@ -12,7 +12,7 @@ export function toolPresentation(name, value) {
   const args = toolArguments(value)
   const kind = ['read', 'read_file'].includes(name) ? 'read'
     : ['write', 'write_file'].includes(name) ? 'write'
-      : ['edit', 'apply_patch', 'str_replace_editor'].includes(name) ? 'edit'
+      : ['edit', 'edit_file', 'apply_patch', 'str_replace_editor'].includes(name) ? 'edit'
         : ['bash', 'powershell', 'pwsh', 'shell', 'exec_command'].includes(name) ? 'command'
           : ['grep', 'rg', 'ffgrep', 'glob', 'find', 'fffind', 'search'].includes(name) ? 'search' : 'tool'
   return { kind, filePath: args && ['read', 'write', 'edit', 'search'].includes(kind) ? firstValue(args.file_path, args.path, args.filePath, args.filename) : undefined,

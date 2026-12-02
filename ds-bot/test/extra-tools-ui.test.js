@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { test } from 'node:test'
 import { build } from 'esbuild'
@@ -21,19 +22,26 @@ const page = (body, text, offset = 0, totalChars = text.length, nextOffset = nul
 function component(reply, options = {}) {
   const stores = new Map(); let cells; let slot = 0; let visited
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    createElement: (type, props, ...children) => ({ type, props: { ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) }, children }),
     useState: initial => { const index = slot++; cells[index] ??= { value: typeof initial === 'function' ? initial() : initial }; const cell = cells[index]; return [cell.value, next => { cell.value = typeof next === 'function' ? next(cell.value) : next }] },
     useRef: current => { const index = slot++; cells[index] ??= { current }; return cells[index] },
+    useMemo: (make, deps) => { const index = slot++; const previous = cells[index]; if (!previous || deps.some((value, index) => value !== previous.deps[index])) cells[index] = { deps, value: make() }; return cells[index].value },
     useEffect: (effect, deps) => { const index = slot++; const previous = cells[index]; if (!previous || deps.some((value, index) => value !== previous.deps[index])) { previous?.cleanup?.(); cells[index] = { deps, cleanup: effect() } } },
   }
   const requests = []; const copied = []
+  const visibility = new Set()
+  const document = { visibilityState: 'visible', addEventListener: (name, fn) => { if (name === 'visibilitychange') visibility.add(fn) },
+    removeEventListener: (name, fn) => { if (name === 'visibilitychange') visibility.delete(fn) } }
   const module = { exports: {} }
-  runInNewContext(outputFiles[0].text, { module, exports: module.exports, AbortController,
-    require: name => name === 'react' ? react : { writeClipboard: async value => { copied.push(value); return true } },
+  runInNewContext(outputFiles[0].text, { module, exports: module.exports, AbortController, setTimeout, clearTimeout, document,
+    require: name => name === 'react' ? react : {
+      writeClipboard: async value => { copied.push(value); return true },
+      MarkdownText: ({ text }) => react.createElement('code-preview', { text }),
+    },
     testToolCall: (endpoint, body, signal) => {
       requests.push({ endpoint, body: { ...body }, signal })
       return Promise.resolve().then(() => endpoint === 'extra-tool-list' ? options.list(body)
-        : body.field === 'arguments' ? page(body, options.arguments ?? '{}') : reply(body))
+        : body.field === 'arguments' ? typeof options.arguments === 'function' ? options.arguments(body) : page(body, options.arguments ?? '{}') : reply(body))
     },
   })
   const entry = { tools: options.tools ?? [{ name: 'bash', callId: 'call', callSeq: 2, sessionId: 'part', ok: true }] }
@@ -55,6 +63,7 @@ function component(reply, options = {}) {
   const tool = (index = 0) => nodes(root()).filter(node => node.type === 'details' && node.props.className === 'bt-extra-tool')[index]
   const field = name => nodes(root()).find(node => node.props?.['data-field'] === name)
   return { root, tool, field, entry, requests, copied, dispose: () => { for (const key of [...stores.keys()]) unmount(key) },
+    hide: () => { document.visibilityState = 'hidden'; for (const update of visibility) update() },
     setFull: value => { fullMessages = value }, outputRequests: () => requests.filter(request => request.body.field === 'output') }
 }
 function nodes(value) {
@@ -211,6 +220,142 @@ test('会话、调用序号和完整消息模式变化时不能保留之前展�
     change(ui); assert.equal(ui.field('output'), undefined)
   }
 })
+test('网页edit文件卡显示多段红绿差异，原始参数和失败输出仍可查看', async t => {
+  const source = JSON.stringify({ path: '/tmp/project/file.ts', edits: [{ oldText: 'old\n', newText: 'new\n' }, { oldText: 'delete\n', newText: '' }], replace_all: true })
+  const ui = component(body => page(body, 'replacement failed'), { arguments: source,
+    tools: [{ name: 'edit', callId: 'call', callSeq: 2, sessionId: 'part', ok: false }] })
+  t.after(ui.dispose)
+  openTool(ui); await settle()
+  const field = ui.field('arguments')
+  assert.equal(nodes(field).filter(node => node.props?.['data-preview'] === 'edit').length, 2)
+  assert.ok(nodes(field).some(node => node.props?.['data-kind'] === 'add' && text(node).includes('new')))
+  assert.ok(nodes(field).some(node => node.props?.['data-kind'] === 'del' && text(node).includes('old')))
+  assert.match(text(field), /not confirmed/)
+  assert.match(text(field), /replace_all/)
+  assert.equal(text(pre(ui.field('output'))), 'replacement failed')
+  nodes(field).find(node => node.type === 'button' && text(node) === 'Show original arguments').props.onClick()
+  assert.equal(text(pre(ui.field('arguments'))), source)
+  assert.equal(ui.requests.length, 2)
+  assert.equal(nodes(ui.tool()).filter(node => node.type === 'details').length, 1)
+})
+test('网页write使用原代码组件，长内容按行展开，复制保留原换行且关闭后旧按钮失效', async t => {
+  const content = Array.from({ length: 150 }, (_, index) => `const v${index} = ${index}\r\n`).join('')
+  const ui = component(body => page(body, 'saved'), { arguments: JSON.stringify({ path: 'file.ts', content }),
+    tools: [{ name: 'write', callId: 'call', callSeq: 2, sessionId: 'part', ok: true }] })
+  t.after(ui.dispose)
+  openTool(ui); await settle()
+  const field = ui.field('arguments')
+  assert.match(text(field), /150 lines/)
+  assert.match(nodes(field).find(node => node.type === 'code-preview').props.text, /^```typescript\n/)
+  assert.equal(nodes(field).find(node => node.type === 'code-preview').props.text.includes('v149'), false)
+  nodes(field).find(node => node.type === 'button' && text(node).includes('Show more lines')).props.onClick()
+  assert.equal(nodes(ui.field('arguments')).find(node => node.type === 'code-preview').props.text.includes('v149'), true)
+  const copy = nodes(ui.field('arguments')).find(node => node.type === 'button' && node.props.title === 'Copy')
+  await copy.props.onClick(); assert.deepEqual(ui.copied, [content])
+  toggle(ui.root(), false); ui.root()
+  await copy.props.onClick(); assert.deepEqual(ui.copied, [content])
+})
+test('网页文件参数自动续页不越过128Ki预算，非完整参数不构造预览', async t => {
+  for (const length of [70000, 150000]) {
+    const source = JSON.stringify({ path: 'file.txt', content: 'x'.repeat(length) })
+    const ui = component(body => page(body, 'saved'), {
+      tools: [{ name: 'write_file', callId: 'call', callSeq: 2, sessionId: 'part', ok: true }],
+      arguments: body => {
+        const offset = body.offset ?? 0; const end = Math.min(source.length, offset + 32768)
+        return page(body, source.slice(offset, end), offset, source.length, end < source.length ? end : null)
+      },
+    })
+    t.after(ui.dispose)
+    openTool(ui); await settle()
+    assert.equal(nodes(ui.field('arguments')).some(node => node.props?.['data-preview']), false)
+    for (let index = 0; index < 4; index += 1) { ui.root(); await settle() }
+    const field = ui.field('arguments')
+    assert.equal(nodes(field).some(node => node.props?.['data-preview'] === 'write'), length < 131072)
+    const reads = ui.requests.filter(request => request.body.field === 'arguments')
+    assert.equal(reads.length, Math.min(4, Math.ceil(source.length / 32768)))
+    assert.deepEqual(reads.map(request => request.body.offset ?? 0), Array.from({ length: reads.length }, (_, index) => index * 32768))
+    assert.ok(reads.slice(1).every(request => request.body.digest === digest))
+    assert.equal(ui.outputRequests().length, 1)
+    if (length > 131072) assert.match(text(field), /display limit/)
+  }
+})
+test('网页文件参数下一页失败不自动重试，撤权后旧复制回调不可用', async t => {
+  const source = JSON.stringify({ path: 'file.txt', content: 'x'.repeat(70000) })
+  const ui = component(body => body.offset === undefined ? page(body, 'old', 0, 6, 3)
+    : Promise.reject(Object.assign(new Error('access revoked'), { code: 'bot/refused' })), {
+    tools: [{ name: 'write', callId: 'call', callSeq: 2, sessionId: 'part', ok: true }],
+    arguments: body => body.offset === undefined ? page(body, source.slice(0, 32768), 0, source.length, 32768)
+      : Promise.reject(Object.assign(new Error('timeout'), { code: 'RPC_TIMEOUT' })),
+  })
+  t.after(ui.dispose)
+  openTool(ui); await settle(); ui.root(); await settle()
+  assert.match(text(ui.field('arguments')), /timeout/)
+  const count = ui.requests.length
+  ui.root(); await settle(); assert.equal(ui.requests.length, count)
+  const copy = nodes(ui.field('arguments')).find(node => node.type === 'button' && text(node) === 'Copy')
+  more(ui.field('output')).props.onClick(); await settle()
+  await copy.props.onClick(); assert.deepEqual(ui.copied, [])
+  assert.equal(ui.tool(), undefined)
+})
+
+test('网页隐藏时取消文件参数续读，迟到结果不能恢复预览或复制', async t => {
+  let finish
+  const source = JSON.stringify({ path: 'file.ts', content: 'x'.repeat(70000) })
+  const ui = component(body => page(body, 'saved'), {
+    tools: [{ name: 'write', callId: 'call', callSeq: 2, sessionId: 'part', ok: true }],
+    arguments: body => body.offset === undefined ? page(body, source.slice(0, 32768), 0, source.length, 32768)
+      : new Promise(resolve => { finish = () => resolve(page(body, source.slice(32768, 65536), 32768, source.length, 65536)) }),
+  })
+  t.after(ui.dispose)
+  openTool(ui); await settle(); ui.root(); await settle()
+  const request = ui.requests.find(request => request.body.offset === 32768)
+  assert.ok(request)
+  ui.hide(); ui.root()
+  assert.equal(request.signal.aborted, true)
+  finish(); await settle()
+  assert.equal(ui.field('arguments'), undefined)
+  assert.equal(ui.requests.filter(request => request.body.field === 'arguments').length, 2)
+})
+
+test('网页大差异取消后，迟到结果不能替换另一段预览', async () => {
+  const source = readFileSync(new URL('../src/client/extras/file-tools.js', import.meta.url), 'utf8')
+    .replace(/^import .*\r?\n/gm, '').replace(/^export /gm, '')
+  const cells = []; let slot = 0; let effects = []
+  const pending = []
+  const { EditPreview } = runInNewContext(`${source}\n;({ EditPreview })`, {
+    h: (type, props, ...children) => ({ type, props: { ...props, children }, children }), AbortController,
+    useMemo: make => make(), useState: initial => {
+      const index = slot++; cells[index] ??= { value: initial }; const cell = cells[index]
+      return [cell.value, value => { cell.value = typeof value === 'function' ? value(cell.value) : value }]
+    },
+    useEffect: (effect, deps) => {
+      const index = slot++; const cell = cells[index]
+      if (!cell || deps.some((value, index) => value !== cell.deps[index])) effects.push(() => {
+        cell?.cleanup?.(); cells[index] = { deps, cleanup: effect() }
+      })
+    },
+    extraText: key => key, language: () => 'en', isLargeDiff: () => true,
+    buildDiffHunks: rows => [{ type: 'hunk', start: 0, end: rows.length }],
+    computeLineDiffAsync: (_before, _after, options) => new Promise(resolve => pending.push({ signal: options.signal, resolve })),
+  })
+  const render = after => {
+    slot = 0; effects = []
+    const result = EditPreview({ path: 'file.ts', before: 'old', after, onCopy: async () => true })
+    for (const effect of effects) effect()
+    return result
+  }
+  render('first'); render('second')
+  assert.equal(pending[0].signal.aborted, true)
+  pending[0].resolve({ rows: [{ kind: 'add', text: 'stale-body', newNum: 1 }], added: 1, removed: 0 })
+  await settle()
+  assert.doesNotMatch(text(render('second')), /stale-body/)
+  pending[1].resolve({ rows: [{ kind: 'add', text: 'current-body', newNum: 1 }], added: 1, removed: 0 })
+  await settle()
+  assert.match(text(render('second')), /current-body/)
+  for (const cell of cells) cell?.cleanup?.()
+  assert.equal(pending[1].signal.aborted, true)
+})
+
 test('目标、offset 或分页元数据不一致时不展示其他调用的正文', async () => {
   for (const patch of [{ callId: 'other' }, { sessionId: 'other' }, { offset: 5 }, { nextOffset: 10 }, { totalChars: 3 * 1024 * 1024 }]) {
     const ui = component(body => ({ ...page(body, 'wrong-data'), ...patch }))

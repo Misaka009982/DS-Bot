@@ -1,9 +1,12 @@
-import { createElement as h, useEffect, useRef, useState } from 'react'
+import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import { language } from '../i18n.js'
 import { writeClipboard } from '../dsh-primitives.js'
 import { extraText } from '../../shared/extras/copy.js'
 import { displayToolPath, toolArguments, toolIdentity, toolPresentation, uniqueTools } from '../../shared/extras/tool-display.js'
 import { readTool } from './tool-reads.js'
+import { fileArguments, isFileTool } from '../../shared/extras/file-arguments.js'
+import { FileToolPreview, FILE_TOOLS_CSS } from './file-tools.js'
+import { DiffIcon, FileIcon } from '../icons.js'
 
 const text = (key, params) => extraText(key, language(), params)
 const CSS = `.bt-extra-tools{font-size:13px;color:var(--bt-ink-2);margin:6px 0;min-width:0}.bt-extra-tools summary{cursor:pointer;overflow-wrap:anywhere}.bt-extra-tools>summary{font-size:12px}.bt-extra-tool-list{padding:8px 0 2px 12px}.bt-extra-tool{margin:6px 0;min-width:0}.bt-extra-tool>summary{list-style:none;display:flex;align-items:baseline;gap:8px;line-height:22px}.bt-extra-tool>summary::-webkit-details-marker{display:none}.bt-extra-tool-chevron{display:inline-block;width:12px;flex:none;transition:transform .12s}.bt-extra-tool[open]>summary .bt-extra-tool-chevron{transform:rotate(90deg)}.bt-extra-tool-target{overflow-wrap:anywhere;text-decoration:underline dotted;text-underline-offset:3px}.bt-extra-tool-state{font-size:11px;color:var(--bt-ink-3);margin-left:auto;white-space:nowrap}.bt-extra-tool[data-failed]>summary .bt-extra-tool-state{color:var(--bt-danger)}.bt-extra-tool-body{border:1px solid var(--bt-line);border-radius:12px;background:var(--bt-hover);margin:7px 0 14px;overflow:hidden}.bt-extra-tool-field{padding:12px 14px;min-width:0}.bt-extra-tool-field+.bt-extra-tool-field{border-top:1px solid var(--bt-line)}.bt-extra-tool-field-head{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--bt-ink-3);margin-bottom:6px}.bt-extra-tool-copy{margin-left:auto;border:0;background:transparent;color:var(--bt-ink-2);font:inherit;cursor:pointer}.bt-extra-tool pre,.bt-extra-note pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;font-family:var(--ds-font-family-code,monospace);font-size:12px;line-height:20px;margin:0}.bt-extra-tool-params{font-size:11px;color:var(--bt-ink-3);white-space:pre-wrap;overflow-wrap:anywhere}.bt-extra-tool-limit{font-size:11px;color:var(--bt-ink-3);margin:6px 0}.bt-extra-note{padding:10px 12px;border:1px solid var(--bt-line);border-radius:10px;margin:6px 0;min-width:0}.bt-extra-note[data-error]{border-color:var(--bt-danger)}.bt-extra-note summary{cursor:pointer}.bt-extra-note p{white-space:pre-wrap;overflow-wrap:anywhere}`
@@ -28,13 +31,15 @@ function checkDetail(value, tool, field, previous) {
   return value
 }
 
-function useToolField(tool, field, fullMessages, enabled, onDenied) {
+function useToolField(tool, field, fullMessages, enabled, onDenied, allowed) {
   const [state, setState] = useState({ busy: false, value: null, error: null })
   const request = useRef(null)
   const mounted = useRef(false)
+  const preview = useRef(null)
+  const usable = () => mounted.current && enabled && allowed() && (typeof document === 'undefined' || document.visibilityState !== 'hidden')
   const load = async more => {
-    if (!mounted.current || !enabled || request.current !== null) return
-    const previous = more ? state.value : null
+    if (!usable() || request.current !== null) return
+    const previous = more ? preview.current : null
     if (more && (!previous?.available || previous.nextOffset == null || previous.previewLimited)) return
     const controller = new AbortController()
     request.current = controller
@@ -42,32 +47,43 @@ function useToolField(tool, field, fullMessages, enabled, onDenied) {
     try {
       const response = await readTool('extra-tool-detail', { sessionId: tool.sessionId, callId: tool.callId, callSeq: tool.callSeq, field,
         fullMessages, ...(more ? { offset: previous.nextOffset, digest: previous.digest } : {}) }, controller.signal)
-      if (controller.signal.aborted || request.current !== controller) return
+      if (controller.signal.aborted || request.current !== controller || !usable()) return
       const value = checkDetail(response, tool, field, previous)
-      if (!value.available) { setState({ busy: false, error: null, value }); return }
+      if (!value.available) { preview.current = null; setState({ busy: false, error: null, value }); return }
       const joined = previous ? previous.text + value.text : value.text
       let end = Math.min(joined.length, DETAIL_LIMIT)
       if (end < joined.length && /[\uD800-\uDBFF]/.test(joined[end - 1])) end -= 1
       const previewLimited = joined.length > DETAIL_LIMIT || joined.length >= DETAIL_LIMIT && value.nextOffset !== null
-      setState({ busy: false, error: null, value: { ...value, offset: 0, text: joined.slice(0, end), previewLimited } })
+      const next = { ...value, offset: 0, text: joined.slice(0, end), previewLimited }
+      preview.current = next
+      setState({ busy: false, error: null, value: next })
     } catch (failure) {
       if (controller.signal.aborted || request.current !== controller) return
-      setState(prev => ({ ...prev, busy: false, error: failure.message, value: DENIALS.has(failure.code) ? null : prev.value }))
-      if (DENIALS.has(failure.code)) onDenied(failure.message)
+      let nextPreview = preview.current
+      if (DENIALS.has(failure.code)) { nextPreview = null; onDenied(failure.message) }
+      preview.current = nextPreview
+      setState(prev => ({ ...prev, busy: false, error: failure.message, value: nextPreview }))
     } finally { if (request.current === controller) request.current = null }
   }
   useEffect(() => {
     mounted.current = true
     setState({ busy: false, value: null, error: null })
+    preview.current = null
     if (enabled) void load(false)
-    return () => { mounted.current = false; request.current?.abort(); request.current = null }
+    return () => { mounted.current = false; preview.current = null; request.current?.abort(); request.current = null }
   }, [enabled, tool.sessionId, tool.callId, tool.callSeq, fullMessages, field, field === 'output' ? tool.ok : null])
-  return { ...state, load }
+  // 只在单项已展开时补齐文件参数；失败等用户重试，输出仍手动翻页。
+  useEffect(() => {
+    if (enabled && field === 'arguments' && isFileTool(tool.name) && !state.busy && !state.error
+      && state.value?.available && !state.value.previewLimited && state.value.nextOffset !== null) void load(true)
+  }, [enabled, tool.name, state.busy, state.error, state.value])
+  return { ...state, load, canCopy: value => usable() && value?.available && preview.current === value && request.current === null }
 }
 
-function ToolField({ reader, field, command, compact = false }) {
+function ToolField({ reader, field, name, command, compact = false, file = null }) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState(false)
+  const [raw, setRaw] = useState(false)
   const value = reader.value
   const shown = value?.available ? command ?? value.text : null
   const parsed = value?.available && value.nextOffset === null && !value.previewLimited ? toolArguments(value.text) : null
@@ -75,42 +91,54 @@ function ToolField({ reader, field, command, compact = false }) {
     ? Object.entries(parsed).map(([key, entry]) => `${key}: ${typeof entry === 'string' ? entry : JSON.stringify(entry)}`).join(' · ') : null
   const remaining = command && parsed ? Object.fromEntries(Object.entries(parsed).filter(([key]) => !['command', 'cmd', 'script', 'description', 'justification'].includes(key))) : null
   useEffect(() => { setCopied(false); setCopyError(false) }, [shown])
-  const copy = async () => {
+  useEffect(() => { setRaw(false) }, [value?.digest, name])
+  const copy = async (content = shown) => {
+    if (!reader.canCopy(value) || typeof content !== 'string') return false
     try {
-      if (!await writeClipboard(shown)) throw new Error('copy')
+      if (!await writeClipboard(content)) throw new Error('copy')
+      if (!reader.canCopy(value)) return false
       setCopied(true); setCopyError(false)
-    } catch { setCopyError(true) }
+      return true
+    } catch { if (reader.canCopy(value)) setCopyError(true); return false }
   }
   return h('section', { className: 'bt-extra-tool-field', 'data-field': field },
     h('div', { className: 'bt-extra-tool-field-head' }, text(command ? 'Command' : field === 'arguments' ? 'Arguments' : 'Output'),
-      shown !== null ? h('button', { type: 'button', className: 'bt-extra-tool-copy', onClick: copy }, text(copied ? 'Copied' : 'Copy')) : null),
+      shown !== null ? h('button', { type: 'button', className: 'bt-extra-tool-copy', disabled: reader.busy, onClick: () => copy() }, text(copied ? 'Copied' : 'Copy')) : null),
     reader.busy ? h('span', { role: 'status' }, text('Loading…')) : null,
-    reader.error ? h('p', { role: 'alert' }, reader.error, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => void reader.load(false) }, text('Retry'))) : null,
+    reader.error ? h('p', { role: 'alert' }, reader.error, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: reader.busy,
+      onClick: () => void reader.load(false) }, text('Retry'))) : null,
     copyError ? h('p', { role: 'alert' }, text('Could not copy. Select the text to copy it.')) : null,
-    value ? h('div', null, compactArgs ? h('div', { className: 'bt-extra-tool-params' }, compactArgs) : h('pre', null, value.available ? shown : value.reason),
+    value ? h('div', null,
+      file ? h('div', null,
+        h('button', { type: 'button', className: 'bt-soft bt-soft-sm', 'aria-pressed': raw, onClick: () => setRaw(value => !value) }, text(raw ? 'Show file preview' : 'Show original arguments')),
+        raw ? h('pre', null, value.text) : h(FileToolPreview, { key: value.digest, value: file, onCopy: copy, disabled: reader.busy }))
+        : compactArgs ? h('div', { className: 'bt-extra-tool-params' }, compactArgs) : h('pre', null, value.available ? shown : value.reason),
       remaining && Object.keys(remaining).length ? h('pre', { className: 'bt-extra-tool-params' }, JSON.stringify(remaining, null, 2)) : null,
       value.previewLimited ? h('p', { className: 'bt-extra-tool-limit' }, text('Tool detail display limit reached. Open the original session to see more.')) : null,
       value.nextOffset != null && !value.previewLimited ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: reader.busy, onClick: () => void reader.load(true) }, text('Load more')) : null) : null)
 }
 
-function ToolCall({ tool, fullMessages, workDir, native, pending, onDenied }) {
+function ToolCall({ tool, fullMessages, workDir, native, pending, onDenied, allowed }) {
   const [open, setOpen] = useState(false)
   const available = Boolean(tool.callId && tool.sessionId && (!native || Number.isSafeInteger(tool.callSeq)))
-  const args = useToolField(tool, 'arguments', fullMessages, open && available, onDenied)
-  const output = useToolField(tool, 'output', fullMessages, open && available, onDenied)
+  const args = useToolField(tool, 'arguments', fullMessages, open && available, onDenied, allowed)
+  const output = useToolField(tool, 'output', fullMessages, open && available, onDenied, allowed)
   const completeArgs = open && args.value?.available && args.value.nextOffset === null && !args.value.previewLimited ? args.value.text : null
   const view = toolPresentation(tool.name, completeArgs)
-  const target = tool.filePath ?? view.filePath
+  const completeFile = useMemo(() => completeArgs && isFileTool(tool.name) ? fileArguments(tool.name, completeArgs, true) : null, [tool.name, completeArgs])
+  const target = tool.filePath ?? completeFile?.path ?? view.filePath
   const description = target ? displayToolPath(target, workDir) : tool.description ?? view.description ?? tool.label ?? (view.kind === 'tool' || view.kind === 'command' ? tool.name : '')
-  return h('details', { className: 'bt-extra-tool', 'data-failed': tool.ok === false ? '' : undefined, onToggle: event => {
+  return h('details', { className: 'bt-extra-tool', 'data-file': isFileTool(tool.name) ? '' : undefined, 'data-failed': tool.ok === false ? '' : undefined, onToggle: event => {
     if (event.currentTarget === event.target) setOpen(event.currentTarget.open)
-  } }, h('summary', { title: `${tool.name} · ${text(status(tool))}` },
-    h('span', { className: 'bt-extra-tool-chevron', 'aria-hidden': true }, '›'), text(CATEGORIES[view.kind]),
-    description ? h('span', null, '· ', h('span', { className: 'bt-extra-tool-target' }, description)) : null,
+  } }, h('summary', { title: `${tool.name} · ${description ?? ''} · ${text(status(tool))}` },
+    h('span', { className: 'bt-extra-tool-chevron', 'aria-hidden': true }, '›'),
+    isFileTool(tool.name) ? h('span', { className: 'bt-extra-file-icon', 'aria-hidden': true }, h(view.kind === 'edit' ? DiffIcon : FileIcon)) : null,
+    text(CATEGORIES[view.kind]),
+    description ? h('span', { className: 'bt-extra-tool-description' }, h('span', { className: 'bt-extra-tool-target', title: description }, '· ', description)) : null,
     tool.ok === false ? h('span', { className: 'bt-extra-tool-state' }, text('Failed')) : null),
   open ? available ? h('div', { className: 'bt-extra-tool-body' },
-    h(ToolField, { reader: args, field: 'arguments', command: view.command, compact: view.kind === 'read' }),
-    h(ToolField, { reader: output, field: 'output' }))
+    h(ToolField, { reader: args, field: 'arguments', name: tool.name, command: view.command, compact: view.kind === 'read', file: completeFile }),
+    h(ToolField, { reader: output, field: 'output', name: tool.name }))
     : h('p', { className: 'bt-extra-tool-limit', role: pending ? 'status' : undefined }, text(pending ? 'Loading…' : native
       ? 'This tool call is not uniquely identified in the loaded history.'
       : 'This server provides names and states only. Parameters and output require the extra module.')) : null)
@@ -162,22 +190,31 @@ function useNativeSummaries(tools, enabled, fullMessages, onDenied) {
 export function ToolSteps({ entry, fullMessages = false, workDir, native = false }) {
   const [open, setOpen] = useState(false)
   const [denied, setDenied] = useState(null)
+  const denial = useRef(false)
+  const deny = message => { denial.current = true; setDenied(message) }
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+    const update = () => setVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   const tools = uniqueTools(Array.isArray(entry.tools) ? entry.tools : [], entry.sessionId)
-  const summaries = useNativeSummaries(tools, native && open && !denied, fullMessages, setDenied)
+  const summaries = useNativeSummaries(tools, native && open && !denied && visible, fullMessages, deny)
   if (tools.length === 0) return null
   return h('details', { className: 'bt-extra-tools', onToggle: event => {
     if (event.currentTarget !== event.target) return
     setOpen(event.currentTarget.open)
-    if (!event.currentTarget.open) setDenied(null)
-  } }, h('style', null, CSS), h('summary', null, text('Used {count} tools', { count: tools.length })),
-  open ? denied ? h('p', { role: 'alert' }, denied) : h('div', { className: 'bt-extra-tool-list' },
+    if (!event.currentTarget.open) { denial.current = false; setDenied(null) }
+  } }, h('style', null, CSS, FILE_TOOLS_CSS), h('summary', null, text('Used {count} tools', { count: tools.length })),
+  open && visible ? denied ? h('p', { role: 'alert' }, denied) : h('div', { className: 'bt-extra-tool-list' },
     summaries.error ? h('p', { role: 'alert' }, summaries.error, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: summaries.retry }, text('Retry'))) : null,
     tools.map((tool, index) => {
       const matches = summaries.items.filter(item => item.sessionId === tool.sessionId && item.callId === tool.callId && item.turn === tool.turn && item.name === tool.name
         && (!Number.isFinite(tool.anchorSeq) || item.callSeq >= tool.anchorSeq) && (!Number.isSafeInteger(tool.resultSeq) || item.callSeq < tool.resultSeq))
       const metadata = matches.length === 1 ? matches[0] : null
       const current = metadata ? { ...tool, ...metadata, ok: tool.ok ?? metadata.ok } : tool
-      return h(ToolCall, { key: JSON.stringify([toolIdentity(tool, index), fullMessages]), tool: current, fullMessages, workDir, native, pending: summaries.loading, onDenied: setDenied })
+      return h(ToolCall, { key: JSON.stringify([toolIdentity(tool, index), fullMessages]), tool: current, fullMessages, workDir, native, pending: summaries.loading, onDenied: deny, allowed: () => !denial.current })
     })) : null)
 }
 
