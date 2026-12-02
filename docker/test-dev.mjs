@@ -85,6 +85,11 @@ try {
     '--mount', `type=volume,src=${data},dst=/data`,
     '--mount', `type=volume,src=${workspace},dst=/workspace`,
   ]
+  // 与开发 compose 一致：补齐只读上游算法，保留插件副本供重建探针修改。
+  const sourceMounts = [
+    '--mount', `type=bind,src=${plugin},dst=/app/ds-bot`,
+    '--mount', `type=bind,src=${join(root, 'app', 'ui', 'src', 'myers-diff.js')},dst=/app/app/ui/src/myers-diff.js,readonly`,
+  ]
   docker([
     'run', '--detach', '--rm', '--name', releaseName, '--network', 'none', ...dataMounts,
     '-e', `PUID=${uid}`, '-e', `PGID=${gid}`, '-e', 'DSH_TELEMETRY_DISABLED=1', releaseImage,
@@ -106,8 +111,7 @@ try {
     ...dataMounts, releaseImage, '-e', addLocalDependency,
   ])
   docker([
-    'run', '--detach', '--name', name, '--network', 'none', ...dataMounts,
-    '--mount', `type=bind,src=${plugin},dst=/app/ds-bot`,
+    'run', '--detach', '--name', name, '--network', 'none', ...dataMounts, ...sourceMounts,
     '-e', `PUID=${uid}`, '-e', `PGID=${gid}`, '-e', 'DSH_TELEMETRY_DISABLED=1',
     image,
   ])
@@ -119,6 +123,7 @@ try {
   writeFileSync(join(plugin, 'src', 'client', 'dev-startup-probe.js'), 'export const devStartupProbe = true\n')
   docker(['exec', name, 'rm', '-f', '/app/ds-bot/.build-hold'])
   await waitFor('the initial follow-up build', () => builds() >= 2)
+  assert.match(readFileSync(join(plugin, 'client.js'), 'utf8'), /src\/client\/extras\/file-tools\.js/, '重建的客户端必须包含网页文件预览')
   await waitFor('the source watcher', () => logs().includes('[ds-bot-dev] watching /app/ds-bot'))
   console.log('PASS: an edit during the initial build triggers a follow-up build')
   const linked = docker(['exec', name, 'readlink', '-f', '/data/profiles/web/node_modules/ds-bot']).stdout.trim()
@@ -185,8 +190,7 @@ try {
     '',
   ].join('\n'))
   docker([
-    'run', '--detach', '--name', drainName, '--network', 'none', '--user', `${uid}:${gid}`, ...dataMounts,
-    '--mount', `type=bind,src=${plugin},dst=/app/ds-bot`,
+    'run', '--detach', '--name', drainName, '--network', 'none', '--user', `${uid}:${gid}`, ...dataMounts, ...sourceMounts,
     '--mount', `type=bind,src=${drainScript},dst=/tmp/drain-dsh.mjs,readonly`,
     '--mount', `type=bind,src=${temporary},dst=/tmp/drain-output`,
     '--entrypoint', 'node', image,

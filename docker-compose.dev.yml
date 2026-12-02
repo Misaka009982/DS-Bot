@@ -17,6 +17,8 @@ services:
       # for another operating system. The entrypoint fills this volume with the
       # Linux dependencies built into the development image.
       - ./ds-bot:/app/ds-bot
+      # 网页文件预览复用上游纯算法，开发重建也需要该只读源码。
+      - ./app/ui/src/myers-diff.js:/app/app/ui/src/myers-diff.js:ro
       - ds-bot-dev-modules:/app/ds-bot/node_modules
     restart: unless-stopped
     stop_grace_period: 15s
