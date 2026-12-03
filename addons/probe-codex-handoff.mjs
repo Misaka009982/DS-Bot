@@ -3,6 +3,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 const path = 'ds-bot/test/context-switch-pruner.test.js'
 let source = readFileSync(path, 'utf8')
 const replace = (before, after) => {
+  const eol = source.includes('\r\n') ? '\r\n' : '\n'
+  before = before.replace(/\n/g, eol)
+  after = after.replace(/\n/g, eol)
   if (source.split(before).length !== 2) throw new Error('诊断锚点不唯一')
   source = source.replace(before, after)
 }
