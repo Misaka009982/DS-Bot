@@ -51,6 +51,7 @@ async function bootRealDshBot(t, {
   onSteward,
   onCheckpoint,
   onNote,
+  onArchive,
   toolExecute,
   config = {},
   localCodex = false,
@@ -172,7 +173,7 @@ async function bootRealDshBot(t, {
 
   root.provide('sessionTitle', { setTitle: async () => {}, rename: async () => {} })
   root.provide('workspaceRegistry', {
-    archiveSession: async id => { archived.push(String(id)) },
+    archiveSession: async id => { archived.push(String(id)); onArchive?.(String(id)) },
     unarchiveSession: async () => {},
     resolveByPath: async path => (!localCodex || path === workspace ? { id: 'ws-1', path: workspace } : undefined),
     create: async () => ({ id: 'ws-1', path: workspace }),
@@ -241,12 +242,18 @@ async function bootRealDshBot(t, {
 }
 
 test('Codex update_bot saves a handoff note after interrupting its own suspended turn', { timeout: 15_000 }, async (t) => {
-  const { rt, runTurn, home, workspace, agents, archived } = await bootRealDshBot(t, { localCodex: true, withPruner: false })
+  const oldArchived = Promise.withResolvers()
+  const { rt, runTurn, home, workspace, agents, archived } = await bootRealDshBot(t, {
+    localCodex: true, withPruner: false,
+    onArchive: id => { if (id === 'm1') oldArchived.resolve() },
+  })
   const folder = join(workspace, 'project-alpha')
   mkdirSync(folder)
   await runTurn(`move-work-dir ${folder}`)
   assert.equal(rt.botOf('m1').workDir, folder)
-  assert.ok(await waitFor(() => archived.includes('m1')), 'old part was not archived')
+  // 对话空闲后仍有交接、落盘和 CLI 关闭；等待实际归档，由用例总超时兜底。
+  await oldArchived.promise
+  assert.ok(archived.includes('m1'), 'old part was not archived')
   const bot = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).bots.m1
   const segment = bot.segments.find(part => part.sessionId === 'm1')
   assert.equal(segment.fallback, undefined)
