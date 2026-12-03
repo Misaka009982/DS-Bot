@@ -42,7 +42,7 @@ export function MemoryModelSettings({ roster, actions, run, Row, ModelMenu }) {
   }
   const disabled = busy || Boolean(roster.readOnly)
   return h(Row, { label: text('Memory model'), className: 'bt-set-model',
-    hint: text('Used for memory reviews, tidying, summaries and learning. Default thinking follows the selected model.') },
+    hint: text('Used for memory reviews, tidying, summaries and learning, including local Bots. Takes priority over the review model. Default thinking follows the selected model.') },
   h(ModelMenu, {
     key: `${selection?.model ?? 'inherit'}:${disabled}`,
     bot: { id: 'memory-model', name: text('Memory model'), model: selection?.model, effort: selection?.effort },
@@ -53,8 +53,8 @@ export function MemoryModelSettings({ roster, actions, run, Row, ModelMenu }) {
       ? save({ model: selection.model, ...(effort === undefined || effort === null ? {} : { effort }) })
       : Promise.resolve(false),
   }),
-  selection ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled, onClick: () => save(null) }, text('Follow each Bot'))
-    : h('span', { className: 'bt-set-hint' }, text('Following each Bot')))
+  selection ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled, onClick: () => save(null) }, text('Use review/Bot defaults'))
+    : h('span', { className: 'bt-set-hint' }, text('Using review/Bot defaults')))
 }
 
 export function BotExtras({ bot, roster, actions, run, Card, Row, Switch }) {

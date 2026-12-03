@@ -191,21 +191,23 @@ export function install(rt) {
       if (!pending.has(bot.id)) continue
       if (bot.blocked) { await stopAuto(bot, 'blocked', '模型或运行环境仍有故障，请修复后恢复目标。'); continue }
       try {
-        await rt.ensureCapabilities(id)
-        const agent = await rt.resolveAgent(id)
-        agents.set(id, agent)
-        const current = () => active(bot) && rt.botOf(bot.id) === bot && rt.chatOf(bot.id) === id && goalOf(bot)?.id === goal.id && rt.readOnly() === undefined
-        if (!current() || busy(bot, agent)) continue
-        if (typeof agent.followup !== 'function' || !Array.isArray(agent.inbox?.nextTurn) || !Array.isArray(agent.inbox?.nextStep)) throw failure('bot/unavailable', '宿主缺少目标续跑接口。')
-        goal = await save(bot, { rounds: goal.rounds + 1 })
-        if (!current() || busy(bot, agent)) continue
-        // 最后一次检查到入队之间无 await；暂停会移除尚未领取的同目标消息。
-        agent.followup(createUserMessage({
-          source: { kind: SOURCE_KIND, form: 'relay', role: ROLE, goalId: goal.id, activation, runId: goal.runId, senderName: 'DS Bot' },
-          content: [{ type: 'text', text: `[私聊目标继续]\n目标编号：${goal.id}。先用 bot_goal show 核对当前目标；只有该编号仍是 active 时才按当前验收标准推进剩余事项。不要按历史目标或重放已执行操作；完成时用 complete 记录证据，有真实阻塞用 block 说明。` }],
-        }))
-        pending.delete(bot.id)
-        await rt.ctx.sessions.flush(agent.session)
+        await (rt.withSessionLease ?? ((_id, fn) => fn()))(id, async () => {
+          await rt.ensureCapabilities(id)
+          const agent = await rt.resolveAgent(id)
+          agents.set(id, agent)
+          const current = () => active(bot) && rt.botOf(bot.id) === bot && rt.chatOf(bot.id) === id && goalOf(bot)?.id === goal.id && rt.readOnly() === undefined
+          if (!current() || busy(bot, agent)) return
+          if (typeof agent.followup !== 'function' || !Array.isArray(agent.inbox?.nextTurn) || !Array.isArray(agent.inbox?.nextStep)) throw failure('bot/unavailable', '宿主缺少目标续跑接口。')
+          goal = await save(bot, { rounds: goal.rounds + 1 })
+          if (!current() || busy(bot, agent)) return
+          // 最后一次检查到入队之间无 await；暂停会移除尚未领取的同目标消息。
+          agent.followup(createUserMessage({
+            source: { kind: SOURCE_KIND, form: 'relay', role: ROLE, goalId: goal.id, activation, runId: goal.runId, senderName: 'DS Bot' },
+            content: [{ type: 'text', text: `[私聊目标继续]\n目标编号：${goal.id}。先用 bot_goal show 核对当前目标；只有该编号仍是 active 时才按当前验收标准推进剩余事项。不要按历史目标或重放已执行操作；完成时用 complete 记录证据，有真实阻塞用 block 说明。` }],
+          }))
+          pending.delete(bot.id)
+          await rt.ctx.sessions.flush(agent.session)
+        })
       } catch (error) {
         held.add(bot.id); pending.delete(bot.id)
         if (rt.botOf(bot.id) === bot && goalOf(bot)?.status === 'active') await stopAuto(bot, 'blocked', '目标续跑未确认成功，请检查当前聊天后恢复，避免重复执行。').catch(warn)
@@ -250,6 +252,8 @@ export function install(rt) {
       pending.add(bot.id); schedule()
     }).catch(warn))
   }
+  // 空闲卸载不改变目标，但不能继续持有已释放的 Agent。
+  rt.ctx.on('agent/disposed', ({ agent }) => { agents.delete(agent?.id) })
   rt.ctx.on('workspace/session-stop', ({ sessionId }) => {
     const bot = ownBot(sessionId)
     if (bot) void rt.extraPauseGoal(bot.id)

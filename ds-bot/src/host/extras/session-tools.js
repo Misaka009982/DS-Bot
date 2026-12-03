@@ -95,7 +95,9 @@ export function install(rt) {
       // 当前切换自己的标记合法；同一前台线程的旧交接仍未完成时不能再套一层切换。
       if (unfinishedPrivateSwitch(target, sessionId)) throw failure('bot/busy', '目标旧私聊的交接尚未完成，请先恢复交接。')
     }
-    try { return await action(current) } finally { if (operations.get(target.id) === operation) operations.delete(target.id) }
+    try {
+      return await (rt.withSessionLease ?? ((_id, fn) => fn()))(sessionId, () => action(current))
+    } finally { if (operations.get(target.id) === operation) operations.delete(target.id) }
   }
 
   rt.addTeamTool(defineTool({

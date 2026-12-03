@@ -119,9 +119,6 @@ export function install(rt) {
     return running
   }
   rt.extraArchiveStatus = () => last
-  // 历史只读取已加载的 Agent；没有加载的旧段直接走持久化分页。
-  rt.extraHistoryAgent = async sessionId => rt.pastOwners?.has(sessionId) || rt.ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId)
-    ? loadedAgent(rt, sessionId) : rt.resolveAgent(sessionId)
   rt.ctx.effect(() => {
     const schedule = delay => { timer = setTimeout(tick, delay); timer.unref?.() }
     const tick = async () => {
