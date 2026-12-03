@@ -36,6 +36,7 @@ import { isActiveTask, openSessions } from './threads.js'
 import { replaceFile } from './files.js'
 import { assembleLlmStream } from './models.js'
 import { stableCacheKey } from './cache-key.js'
+import { resolveMemoryModel } from './extras/memory-model.js'
 import { inside, pendingPath, read as readPending, readAsync as readPendingAsync, record as pendingRecord, relativePath, serialize as serializePending } from './memory-pending.js'
 import { linesFor } from './steward.js'
 import { estimateTokens, splitRef, textOf, unquote } from './text.js'
@@ -2781,12 +2782,14 @@ export function install(rt) {
   // without the tag the meter would file them under "other". Auxiliary memory calls
   // can pass a dedicated `cacheKey` so their prompt_cache_key / session-id does not
   // collide with the Bot's main chat session while usage still bills under `tag.sessionId`.
-  async function oneShot(route, system, text, tag) {
+  async function oneShot(route, system, text, tag, selection) {
     const info = await ctx.llm.resolveModelInfo(route.provider, route.model).catch(() => undefined)
     const efforts = info?.reasoning?.efforts ?? []
-    // Thinking counts against the same output budget as the answer, so ask for
-    // the least the model offers: 'off' when it has one, else its lowest level.
-    const effort = efforts.some(entry => entry.id === 'off') ? 'off' : efforts.at(0)?.id
+    // 独立配置未指定档位时交给模型默认值，不能擅自发送 none/off。
+    // 未配置独立模型时保持上游原来的最低档位策略。
+    const effort = selection === undefined
+      ? efforts.some(entry => entry.id === 'off') ? 'off' : efforts.at(0)?.id
+      : selection.effort
     // The adapter's default guides the first request. An explicit retry budget
     // can exceed that default when a thinking model ran out of room.
     const first = Math.min(info?.defaultMaxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS)
@@ -2839,6 +2842,9 @@ export function install(rt) {
   // desiredModel only falls back for models that are not served; so a failed call
   // is tried once more on the profile default.
   async function botShot(bot, system, text, tag) {
+    const selection = await resolveMemoryModel(rt, state.prefs.memoryModel)
+    // 显式选定的记忆模型失败时保留错误，不能回退到用户未选的模型。
+    if (selection !== undefined) return oneShot(splitRef(selection.model), system, text, tag, selection)
     const own = await modelFor(bot)
     // A local agent CLI answers in a one-off read-only session; a fallback never
     // leaves the Bot's run mode.
@@ -2965,9 +2971,11 @@ export function install(rt) {
   const panelBody = panel => (panel.group ? { roomId: panel.id } : { botId: panel.id })
   const panelLabel = (panel, scope) => (scope.kind === 'team' ? 'the team memory' : panel.group ? 'the group memory' : `${panel.name}'s memory`)
 
+  const summaryModelKey = keeper => JSON.stringify([Boolean(state.prefs.memoryModel), state.prefs.memoryModel?.model ?? keeper?.model, state.prefs.memoryModel?.effort ?? null])
+
   function startSummary(panel, loaded, language, hash, day) {
     const { keeper } = panel
-    const model = keeper.model
+    const model = summaryModelKey(keeper)
     const job = (async () => {
       const budget = await panelBudget(keeper)
       const request = panel.group
@@ -3003,7 +3011,7 @@ export function install(rt) {
     const hash = createHash('sha256').update(JSON.stringify([language, ...Object.values(loaded).map(files => activeLinesFor(files, day))])).digest('hex')
     const [saved, tidy] = await Promise.all([savedSummaryAsync(panel.id), tidyViewAsync(panel.scopes)])
     const prior = summaryFailures.get(panel.id)
-    const failed = prior?.hash === hash && prior.model === panel.keeper?.model ? prior : undefined
+    const failed = prior?.hash === hash && prior.model === summaryModelKey(panel.keeper) ? prior : undefined
     const wanted = body.regenerate === true || (body.summarize === true && saved?.hash !== hash && failed === undefined)
     if (wanted && activeCount > 0 && panel.keeper !== undefined && !summarizing.has(panel.id)) startSummary(panel, loaded, language, hash, day)
     return {

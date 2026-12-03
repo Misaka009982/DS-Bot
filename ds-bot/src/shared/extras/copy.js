@@ -21,6 +21,8 @@ const ZH = {
   'Start with a clean context. Keep memory and Bot settings.': '开启干净的上下文，保留记忆和 Bot 设置。',
   'Click again to start without the previous context. Earlier chats remain readable.': '再次点击，不携带上一段上下文开始；旧聊天仍可查看。',
   'Extra settings': '增补设置', 'Follow basic settings': '跟随基础设置',
+  'Memory model': '记忆模型', 'Follow each Bot': '跟随各 Bot', 'Following each Bot': '当前跟随各 Bot',
+  'Used for memory reviews, tidying, summaries and learning. Default thinking follows the selected model.': '用于记忆回顾、定期整理、摘要和经验学习；思考档位默认使用所选模型的默认值。',
   'Archive inactive sessions by default': '默认归档过期会话', 'On': '开启', 'Off': '关闭',
   'Follow basic settings ({value})': '跟随基础设置（{value}）',
   'Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.': '统一用于选择“跟随基础设置”的 Bot；仍只归档超过 24 小时的已结束旧会话，保留运行保护。',

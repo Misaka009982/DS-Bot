@@ -27,6 +27,7 @@
 | 目录／文件 | 职责 |
 | --- | --- |
 | `ds-bot/src/host/extras/settings.js` | 归档默认和 Bot 继承校验；消息方式旧字段只从投影剔除，不参与运行 |
+| `ds-bot/src/host/extras/memory-model.js` | 独立记忆模型与思考档位校验，模型和档位作为一项配置保存；调用前重验，显式选择失败不回退 |
 | `ds-bot/src/host/extras/write-settings.js`、`access.js` | 串行设置保存、失败回退与设备消息授权 |
 | `ds-bot/src/host/extras/new-session.js`、`ds-bot/src/client/extras/new-session.js` | Manage 中确认新建干净私聊；保留 Bot 设置／记忆和旧历史，复用原切段交接及恢复 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
@@ -45,7 +46,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 35 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 36 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -53,7 +54,8 @@
 | --- | --- |
 | `ds-bot/index.js` | 安装一个 `extras` 模块，保留上游模块顺序 |
 | `host/turns.js` | 结算后通知私聊目标，停止入口冻结后续续跑；阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery；保留上游事件轮次和空值处理 |
-| `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode |
+| `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护 |
+| `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
 | `host/remote.js` | Gateway 不得冒充已配对设备，不得修改电脑授权 |
 | `host/parts.js` | 可选增强投影／工具字段、旧段冷读取；新建会话只替换上下文准备，复用原切段锁／转交／恢复；现有 pre-step 拒绝失效的私聊目标续跑，正常用户输入保持原行为 |
@@ -65,7 +67,7 @@
 | `client/command-actions.js` | `extras.privateGoal.schema:1` 时，私聊裸 `/goal` 打开目标设置；群入口不变 |
 | `host/prompt.js` | 主 Bot 先暂停并取得回执，再新建干净会话；禁止盲目重试、重放非幂等任务或把切换成功当作故障恢复 |
 | `shared/browser-endpoints.js`、`shared/remote-endpoints.js` | 按上游权限分类逐项登记增补端点；团队默认、委派、历史 diff 与资源读写分别验权，完整消息不授予终端／文件／学习审批权限，不放开原本机端点或 DSH Agent 浏览器权限 |
-| `client/settings.js` | 通用 → 基础只插入默认归档开关，消息方式使用上游入口 |
+| `client/settings.js` | 通用 → 基础插入默认归档开关，高级插入按服务器能力门控的独立记忆模型；消息方式使用上游入口 |
 | `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，Manage 插入新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
 | `client/team-core/actions.js` | 设置、当前 Session 新建请求、后台任务读取及固定的用户终端清理端点；`team-actions.js` 保留上游兼容导出 |
 | `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权 |
@@ -111,7 +113,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 1. 用户明确选定下一份正式 Release，记录 tag 与完整提交。
 2. 在独立干净目录验证原版插件、link、手机与桌面构建；不要先带入增补。
-3. 比较清单中的 35 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
+3. 比较清单中的 36 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
 4. 只移植独立目录和逐个固定接入点。未知协议／任务状态应失败或跳过，不静默猜测。
 5. 更新 `manifest.json`、检查脚本、固定测试及 release workflow 中原版 checkout 的 SHA；重新编号增补／包版本。
 6. 重新生成 `client.js`／`link.js`／`office.js`，运行双方独立验证。若原版失败，优先定位上游／环境；原版成功而增补失败，再定位增补。

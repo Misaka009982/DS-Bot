@@ -1,5 +1,6 @@
 import { createElement as h, useRef, useState } from 'react'
 import { language } from '../i18n.js'
+import { isLocalRoute } from '../agent-routes.js'
 import { extraText } from '../../shared/extras/copy.js'
 
 const text = (key, params) => extraText(key, language(), params)
@@ -20,6 +21,40 @@ export function DefaultExtras({ roster, actions, run, Row, Switch }) {
     h(Row, { key: 'archive-default', label: text('Archive inactive sessions by default'), hint: text('Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.') },
       h(Switch, { label: text('Archive inactive sessions by default'), on: defaults.autoArchive === true, disabled, onChange: autoArchive => save({ autoArchive }) })),
   ]
+}
+
+export function MemoryModelSettings({ roster, actions, run, Row, ModelMenu }) {
+  const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const selection = roster.prefs?.memoryModel
+  const supported = roster.extras?.memoryModel?.schema === 1 && roster.memory !== false && typeof actions.setPrefs === 'function'
+  const current = useRef(null)
+  current.current = { selection, supported, readOnly: Boolean(roster.readOnly), actions }
+  if (!supported) return null
+  const allowed = () => current.current.supported && !current.current.readOnly
+    && current.current.selection === selection && current.current.actions === actions
+  const save = next => {
+    if (saving.current || !allowed()) return Promise.resolve(false)
+    saving.current = true
+    setBusy(true)
+    return Promise.resolve(run(Promise.resolve().then(() => allowed() ? actions.setPrefs({ memoryModel: next }) : false)))
+      .finally(() => { saving.current = false; setBusy(false) })
+  }
+  const disabled = busy || Boolean(roster.readOnly)
+  return h(Row, { label: text('Memory model'), className: 'bt-set-model',
+    hint: text('Used for memory reviews, tidying, summaries and learning. Default thinking follows the selected model.') },
+  h(ModelMenu, {
+    key: `${selection?.model ?? 'inherit'}:${disabled}`,
+    bot: { id: 'memory-model', name: text('Memory model'), model: selection?.model, effort: selection?.effort },
+    roster: { ...roster, models: (roster.models ?? []).filter(model => !isLocalRoute(model.ref)) },
+    actions, run, wide: true, withEfforts: true, disabled,
+    onPick: model => save({ model }),
+    onPickEffort: effort => selection?.model
+      ? save({ model: selection.model, ...(effort === undefined || effort === null ? {} : { effort }) })
+      : Promise.resolve(false),
+  }),
+  selection ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled, onClick: () => save(null) }, text('Follow each Bot'))
+    : h('span', { className: 'bt-set-hint' }, text('Following each Bot')))
 }
 
 export function BotExtras({ bot, roster, actions, run, Card, Row, Switch }) {

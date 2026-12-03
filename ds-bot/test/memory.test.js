@@ -1297,6 +1297,160 @@ test('the panel call asks for the model\'s lowest thinking level when it has no 
   assert.equal(second.requests[0].reasoningEffort, undefined)
 })
 
+test('独立记忆模型保存后重启仍保留，默认不主动发送 none 或 off', async (t) => {
+  const first = start({ models: ['v4', 'flash'], replies: ['独立记忆结果'] })
+  t.after(() => first.stop({ keep: true }))
+  assert.equal((await first.call('set-prefs', { memoryModel: { model: 'deepseek/flash' } })).ok, true)
+  assert.deepEqual(first.rt.state.prefs.memoryModel, { model: 'deepseek/flash' })
+  await first.rt.botShot(first.rt.botOf('b2'), '记忆回顾', '新增对话')
+  assert.equal(first.requests[0].model, 'flash')
+  assert.equal(Object.hasOwn(first.requests[0], 'reasoningEffort'), false)
+  assert.equal(first.rt.botOf('b2').model, 'deepseek/v4')
+  await first.stop({ keep: true })
+
+  const restored = start({ home: first.home, models: ['v4', 'flash'], replies: ['重启后的记忆结果'] })
+  t.after(() => restored.stop())
+  await restored.rt.load()
+  assert.deepEqual(restored.rt.state.prefs.memoryModel, { model: 'deepseek/flash' })
+  await restored.rt.botShot(restored.rt.botOf('b2'), '记忆回顾', '新增对话')
+  assert.equal(restored.requests[0].model, 'flash')
+})
+
+test('独立记忆模型使用支持的思考档位，清除后恢复原来的 Bot 路由', async (t) => {
+  const env = start({ models: ['v4', 'flash'], reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] }, replies: ['记忆结果', '原模型结果'] })
+  t.after(() => env.stop())
+  const selected = { model: 'deepseek/flash', effort: 'high' }
+  assert.equal((await env.call('set-prefs', { memoryModel: selected })).ok, true)
+  await env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话')
+  assert.deepEqual([env.requests[0].model, env.requests[0].reasoningEffort], ['flash', 'high'])
+  assert.equal((await env.call('set-prefs', { memoryModel: null })).ok, true)
+  assert.equal(env.rt.state.prefs.memoryModel, undefined)
+  await env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话')
+  assert.deepEqual([env.requests[1].model, env.requests[1].reasoningEffort], ['v4', 'low'])
+})
+
+test('独立记忆模型拒绝未知模型、不支持的档位及坏字段，整次设置不留下半写入', async (t) => {
+  const env = start({ models: ['v4', 'flash'], reasoning: { efforts: [{ id: 'high' }] } })
+  t.after(() => env.stop())
+  const selected = { model: 'deepseek/flash', effort: 'high' }
+  await env.call('set-prefs', { memoryModel: selected })
+  for (const memoryModel of [
+    {}, [], true, 'deepseek/flash', { model: 1 }, { model: 'gone/model' },
+    { model: 'deepseek/flash', effort: 'none' }, { model: 'deepseek/flash', effort: false },
+    { model: 'deepseek/flash', fallback: true }, { model: 'local-codex-cli/default' },
+  ]) {
+    const refused = await env.call('set-prefs', { memoryModel, accent: '#112233' })
+    assert.equal(refused.ok, false, JSON.stringify(memoryModel))
+    assert.deepEqual(env.rt.state.prefs.memoryModel, selected)
+    assert.equal(env.rt.state.prefs.accent, undefined)
+  }
+  assert.equal((await env.call('set-prefs', { memoryModel: { model: 'deepseek/v4' }, accent: 'bad' })).ok, false)
+  assert.deepEqual(env.rt.state.prefs.memoryModel, selected)
+})
+
+test('记忆模型保存失败会回退，不能把内存中的新选择当作已保存', async (t) => {
+  const env = start({ models: ['v4', 'flash'] })
+  t.after(() => env.stop())
+  const selected = { model: 'deepseek/flash', effort: 'high' }
+  await env.call('set-prefs', { memoryModel: selected })
+  env.rt.save = async options => {
+    assert.equal(options?.required, true)
+    throw new Error('模拟磁盘写入失败')
+  }
+  const refused = await env.call('set-prefs', { memoryModel: null })
+  assert.equal(refused.ok, false)
+  assert.deepEqual(env.rt.state.prefs.memoryModel, selected)
+})
+
+test('记忆模型异步校验期间撤销的远程授权阻止保存', async (t) => {
+  const env = start({ models: ['v4', 'flash'] })
+  t.after(() => env.stop())
+  await env.rt.load()
+  let release, entered, denial
+  const reached = new Promise(resolve => { entered = resolve })
+  const holding = new Promise(resolve => { release = resolve })
+  t.after(() => release())
+  const original = env.rt.resolveModel
+  env.rt.resolveModel = async (...args) => { entered(); await holding; return original(...args) }
+  const pending = env.rt.channelCall('set-prefs', { memoryModel: { model: 'deepseek/flash' } }, undefined, { remote: true, authorize: () => denial })
+  await reached
+  denial = { code: 'bot/refused', message: '设备授权已撤销', details: {} }
+  release()
+  assert.equal((await pending).ok, false)
+  assert.equal(env.rt.state.prefs.memoryModel, undefined)
+})
+
+test('记忆摘要失败后换模型或档位会允许重新生成', async (t) => {
+  const env = start({ models: ['v4', 'flash'], defaultModel: 'v4', replies: [
+    { text: '', finish: 'error', failure: { code: 'AUTH', message: '旧配置失败' } },
+    { text: '', finish: 'error', failure: { code: 'AUTH', message: '独立默认失败' } },
+    { text: '', finish: 'error', failure: { code: 'AUTH', message: '默认档位失败' } },
+    '## Overview\nYou like tea.',
+  ] })
+  t.after(() => env.stop())
+  await env.tool('bot_remember', { text: 'Likes tea' }, 'b2')
+  await env.call('memory-view', { botId: 'b2', summarize: true })
+  await summarized(env.call)
+  assert.match((await env.call('memory-view', { botId: 'b2' })).value.error, /旧配置失败/)
+  await env.call('set-prefs', { memoryModel: { model: 'deepseek/v4' } })
+  await env.call('memory-view', { botId: 'b2', summarize: true })
+  await summarized(env.call)
+  assert.match((await env.call('memory-view', { botId: 'b2' })).value.error, /独立默认失败/)
+  await env.call('set-prefs', { memoryModel: { model: 'deepseek/flash' } })
+  await env.call('memory-view', { botId: 'b2', summarize: true })
+  await summarized(env.call)
+  assert.match((await env.call('memory-view', { botId: 'b2' })).value.error, /默认档位失败/)
+  await env.call('set-prefs', { memoryModel: { model: 'deepseek/flash', effort: 'high' } })
+  await env.call('memory-view', { botId: 'b2', summarize: true })
+  await summarized(env.call)
+  const view = (await env.call('memory-view', { botId: 'b2' })).value
+  assert.equal(view.error, null)
+  assert.match(view.summary.text, /You like tea/)
+  assert.deepEqual(env.requests.map(request => [request.model, request.reasoningEffort]), [['v4', 'off'], ['v4', undefined], ['flash', undefined], ['flash', 'high']])
+})
+
+test('独立记忆模型失败时不回退到 Bot 或默认模型', async (t) => {
+  const env = start({ models: ['v4', 'flash'], defaultModel: 'v4', replies: [{ text: '', finish: 'error', failure: { code: 'AUTH', message: '拒绝访问' } }] })
+  t.after(() => env.stop())
+  await env.call('set-prefs', { memoryModel: { model: 'deepseek/flash' } })
+  await assert.rejects(env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话'), /拒绝访问/)
+  assert.deepEqual(env.requests.map(request => request.model), ['flash'])
+})
+
+test('已保存的记忆模型被移除或思考档位失效时不发起其他请求', async (t) => {
+  const env = start({ models: ['v4', 'flash'], replies: ['不应调用'] })
+  t.after(() => env.stop())
+  await env.call('set-prefs', { memoryModel: { model: 'deepseek/flash', effort: 'high' } })
+  env.ctx.llm.resolveModelInfo = async () => ({ reasoning: { efforts: [{ id: 'low' }] } })
+  env.rt.dropCatalog()
+  await assert.rejects(env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话'), /Thinking level/)
+  env.ctx.llm.listModels = async () => [{ id: 'v4' }]
+  env.rt.dropCatalog()
+  await assert.rejects(env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话'), /not available/)
+  assert.equal(env.requests.length, 0)
+})
+
+for (const stage of ['refresh', 'load', 'resolveModel']) test(`记忆模型较早保存停在 ${stage} 时不能覆盖后来的清除`, async (t) => {
+  const env = start({ models: ['v4', 'flash'] })
+  t.after(() => env.stop())
+  let release, entered
+  const reached = new Promise(resolve => { entered = resolve })
+  const holding = new Promise(resolve => { release = resolve })
+  t.after(() => release())
+  const original = env.rt[stage]
+  let held = false
+  env.rt[stage] = async (...args) => {
+    if (!held) { held = true; entered(); await holding }
+    return original(...args)
+  }
+  const older = env.call('set-prefs', { memoryModel: { model: 'deepseek/flash', effort: 'high' } })
+  await reached
+  assert.equal((await env.call('set-prefs', { memoryModel: null })).ok, true)
+  release()
+  assert.equal((await older).ok, true)
+  assert.equal(env.rt.state.prefs.memoryModel, undefined)
+})
+
 const routes = requests => requests.map(request => `${request.provider}/${request.model}@${request.maxTokens}`)
 
 test('a summary the Bot\'s model refuses is written by the profile default model', async (t) => {
@@ -1341,6 +1495,19 @@ function onLocalAgent(started, answer, botId = 'b2', ref = 'local-codex-cli/gpt-
   started.rt.botOf(botId).model = ref
   return asked
 }
+
+test('显式记忆模型也可服务本地 Agent，清除配置后恢复其自身 CLI', async (t) => {
+  const env = start({ models: ['v4', 'flash'], replies: ['API 记忆结果'] })
+  t.after(() => env.stop())
+  await env.rt.load()
+  const asked = onLocalAgent(env, 'CLI 记忆结果')
+  await env.call('set-prefs', { memoryModel: { model: 'deepseek/flash' } })
+  assert.equal(await env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话'), 'API 记忆结果')
+  assert.equal(asked.length, 0)
+  await env.call('set-prefs', { memoryModel: null })
+  assert.equal(await env.rt.botShot(env.rt.botOf('b2'), '记忆回顾', '新增对话'), 'CLI 记忆结果')
+  assert.equal(asked.length, 1)
+})
 
 test('a local agent Bot\'s memory summary is written by its own CLI and model', async (t) => {
   const started = start({ replies: [], models: ['v4', 'flash'] })
@@ -1552,6 +1719,19 @@ test('when a turn ends, the memory review keeps what the user said, through the 
   replies.push(JSON.stringify({ reply: 'Done.', changes: [{ op: 'add', text: 'Likes tea' }] }))
   await call('memory-ask', { botId: 'b2', text: 'I like tea' })
   assert.equal((await call('state', {})).value.memoryNews.b2.text, 'Everyone should keep it plain')
+})
+
+test('空闲后的自动记忆回顾使用独立模型，仍写入原 Bot 的记忆', async (t) => {
+  const env = start({ models: ['v4', 'flash'], config: { memoryReviewDelayMs: 0 }, replies: [JSON.stringify({ changes: [{ op: 'add', text: 'The user prefers short replies' }] })] })
+  t.after(() => env.stop())
+  assert.equal((await env.call('set-prefs', { memoryModel: { model: 'deepseek/flash', effort: 'high' } })).ok, true)
+  env.ctx.emit('agent/status', { agent: { id: 'b2' }, status: 'idle' })
+  await reviewed(env.call)
+  assert.equal(env.requests.length, 1)
+  assert.deepEqual([env.requests[0].model, env.requests[0].reasoningEffort], ['flash', 'high'])
+  assert.equal(env.requests[0].sessionId, stableCacheKey('mem-review:b2'))
+  assert.match(env.read('bots', 'b2', 'MEMORY.md'), /The user prefers short replies/)
+  assert.equal(env.rt.botOf('b2').model, 'deepseek/v4')
 })
 
 test('a group\'s review keeps what is said there in the group memory, read once for all its members', async (t) => {

@@ -18,7 +18,7 @@ import { noteClientError } from './diagnostics.js'
 import { requestWindowReload } from './reload-action.js'
 import { t } from './i18n.js'
 import { runningEnterMode } from './enter-key.js'
-import { DefaultExtras } from './extras/settings.js'
+import { DefaultExtras, MemoryModelSettings } from './extras/settings.js'
 import { PREFERENCE_ITEMS, SettingsPreferences } from './settings-preferences.js'
 import { isShortcutRecording } from './shortcuts-model.js'
 import { isImeComposing } from './enter-key.js'
@@ -235,6 +235,7 @@ export function GeneralPage({ roster, actions, run, dsh, openAdvanced = 0 }) {
         !advancedOpen ? h('span', { className: 'bt-set-hint' }, advancedSummary) : null),
       h('span', { className: 'bt-chevron bt-collapse-chevron', 'data-open': advancedOpen || undefined }, h(ChevronDownIcon))),
       advancedOpen ? [
+        h(MemoryModelSettings, { key: 'memory-model', roster, actions, run, Row: SetRow, ModelMenu }),
         h(SetRow, { key: 'recall', label: t('Bring up related memory') },
           h(Switch, { label: t('Bring up related memory'), on: prefs.memoryAutoRecall !== false, disabled: readOnly, onChange: memoryAutoRecall => run(actions.setPrefs({ memoryAutoRecall })) })),
         ...MEMORY_SIZES.map(({ scope, label, size }) => h(SetRow, { key: scope, label: t(label) },

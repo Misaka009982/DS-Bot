@@ -89,7 +89,7 @@ export function install(rt) {
     }
     return undefined
   }
-  rt.extraView = () => ({ schema: 1, baseline: '0.4.5', newSession: true, privateGoal: { schema: 1 }, learningApproval: { schema: 1, allowed: true }, remotePermissions: rt.state.extras?.remotePermissions === true,
+  rt.extraView = () => ({ schema: 1, baseline: '0.4.5', newSession: true, memoryModel: { schema: 1 }, privateGoal: { schema: 1 }, learningApproval: { schema: 1, allowed: true }, remotePermissions: rt.state.extras?.remotePermissions === true,
     defaults: { schema: 1, autoArchive: rt.state.extras?.defaults?.autoArchive === true },
     fullMessages: true, ...(rt.extraAttachmentsView() ? { attachments: rt.extraAttachmentsView() } : {}), toolChanges: { schema: 1, read: true }, archive: rt.extraArchiveStatus?.() ?? null, ...delegationView(true), ...resourceView(true) })
   rt.isExtraRead = endpoint => READS.has(endpoint)

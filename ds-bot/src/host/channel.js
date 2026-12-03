@@ -11,6 +11,7 @@ import { validateOnePasswordConfig } from './secret-providers/onepassword.js'
 import { BACKGROUND_AFTER_MAX_SEC, COLORS, EXTRA_COLORS, MAX_USAGE_MODEL_COLORS, ROUTE } from './constants.js'
 import { presentedFileName } from '../shared/group-replies.js'
 import { COMPUTER_APPEARANCE_FIELDS } from '../shared/appearance.js'
+import { resolveMemoryModel } from './extras/memory-model.js'
 
 const STAGED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 const STAGED_MS = 30 * 60_000
@@ -481,13 +482,13 @@ export function install(rt) {
   const READS = new Set(['secret-store', 'secret-unlock', 'secret-refresh-external', 'state', 'models', 'presets', 'efforts', 'providers', 'provider-detail', 'provider-models', 'earlier', 'chat', 'agent-chat', 'bot-task-read', 'run-stats', 'room-progress', 'group-rows', 'group-relay-replies', 'exchange', 'exchange-text', 'file-text', 'usage', 'schedules', 'memory-view', 'memory-history', 'browser-wait', 'browser-result', 'diagnostics', 'diagnostics-log', 'diagnostics-clear', 'telemetry-status', 'telemetry-client-error', 'update-check', 'update-install', 'dsh-update-install', 'repo-stars', 'approval-answer', 'thinking', 'avatar-library', 'computer-system-status', 'computer-shot', 'local-agents', 'local-agent-models', 'browser-frame', 'hello', 'notices', 'avatar', 'room-chat', 'usage-summary', 'image', 'markdown-image', 'file-download', 'changes-check', 'deepseek-services', 'deepseek-synthesize', 'speech-catalog', 'api-audit', 'background-picture', 'session-page', 'session-mentions', 'job-list', 'job-read', 'session-controls', 'session-commands', 'session-skills', 'session-files', 'workspace-list', 'workspace-search', 'workspace-read', 'workspace-changes', 'workspace-watch', 'workspace-unwatch', 'workspace-open', 'terminal-shells', 'engine-settings-list', 'engine-account-state', 'engine-account-running-tasks', 'engine-plugins-list', 'engine-plugins-inventory', 'engine-presets-list', 'engine-presets-read', 'engine-archived-list', 'engine-classic-sessions', 'engine-feedback-list', 'engine-web-providers', 'engine-credentials-describe', 'engine-model-catalog', 'plugins-list', 'plugins-catalog-refresh', 'plugins-versions', 'plugins-detail'])
   READS.add('chatgpt')
 
-  const modelRequests = { approvalModel: 0, defaultBotModel: 0 }
+  const modelRequests = { approvalModel: 0, defaultBotModel: 0, memoryModel: 0 }
 
   // A change is all or nothing: one field the host refuses leaves every other field of it
   // unsaved too, so a refused change never shows up later with the next save.
   // Model catalog checks run before anything changes; the rest applies in one step so a
   // refused change cannot roll back another request's save.
-  async function setPrefs(body, requests = {}, { remote = false } = {}) {
+  async function setPrefs(body, requests = {}, { remote = false, authorize } = {}) {
     if (remote && body.appearance !== null && typeof body.appearance === 'object' && !Array.isArray(body.appearance)) {
       const blocked = Object.keys(body.appearance).filter(field => COMPUTER_APPEARANCE_FIELDS.has(field))
       if (blocked.length > 0) {
@@ -502,17 +503,36 @@ export function install(rt) {
       if (rt.isLocalAgentRef?.(ref)) throw invalid('Choose a model API for approval review')
       approvalModel = ref ? await rt.resolveModel(ref) : undefined
     }
+    const memoryModel = await resolveMemoryModel(rt, body.memoryModel)
+    if (body.memoryModel !== undefined) {
+      const denial = authorize?.()
+      if (denial !== undefined) throw Object.assign(new Error(denial.message), denial)
+      const reason = rt.readOnly()
+      if (reason !== undefined) throw Object.assign(new Error(reason), { code: 'bot/read-only' })
+    }
     const before = structuredClone(state.prefs)
     let secretChanges
     try {
-      secretChanges = applyPrefs(body, model, approvalModel, requests)
+      secretChanges = applyPrefs(body, model, approvalModel, requests, memoryModel)
     } catch (error) {
       for (const key of Object.keys(state.prefs)) delete state.prefs[key]
       Object.assign(state.prefs, before)
       throw error
     }
     // The appearance and the user themes (appearance.js); a picture a change stops using is removed later.
-    await rt.save()
+    const memoryWrite = body.memoryModel !== undefined && (requests.memoryModel === undefined || requests.memoryModel === modelRequests.memoryModel)
+    const appliedPrefs = state.prefs
+    try {
+      await rt.save(memoryWrite ? { required: true } : undefined)
+    } catch (error) {
+      // 只撤回本次仍持有的记忆配置，避免覆盖后到的选择或外部接管的状态。
+      if (memoryWrite && state.prefs === appliedPrefs && state.prefs.memoryModel === memoryModel
+        && (requests.memoryModel === undefined || requests.memoryModel === modelRequests.memoryModel)) {
+        if (before.memoryModel === undefined) delete state.prefs.memoryModel
+        else state.prefs.memoryModel = before.memoryModel
+      }
+      throw error
+    }
     if (secretChanges.secretShellModeChanged || secretChanges.secretProvidersChanged) {
       rt.onSecretPrefsChanged?.({
         shellModeChanged: secretChanges.secretShellModeChanged,
@@ -532,7 +552,7 @@ export function install(rt) {
     return rt.resolveModel(ref)
   }
 
-  function applyPrefs(body, model, approvalModel, requests = {}) {
+  function applyPrefs(body, model, approvalModel, requests = {}, memoryModel) {
     if (body.theme !== undefined) {
       if (typeof body.theme !== 'string' || !/^[a-z][\w-]{0,31}$/.test(body.theme)) throw invalid('Unknown theme')
       state.prefs.theme = body.theme
@@ -594,6 +614,10 @@ export function install(rt) {
       if (seconds === null) delete state.prefs.backgroundAfterSec
       else if (Number.isInteger(seconds) && seconds >= 0 && seconds <= BACKGROUND_AFTER_MAX_SEC) state.prefs.backgroundAfterSec = seconds
       else throw invalid(`The background wait is 0 to ${BACKGROUND_AFTER_MAX_SEC} seconds`)
+    }
+    if (body.memoryModel !== undefined && (requests.memoryModel === undefined || requests.memoryModel === modelRequests.memoryModel)) {
+      if (memoryModel === undefined) delete state.prefs.memoryModel
+      else state.prefs.memoryModel = memoryModel
     }
     if (body.memoryAutoRecall !== undefined) {
       if (body.memoryAutoRecall === false) state.prefs.memoryAutoRecall = false
@@ -785,7 +809,7 @@ export function install(rt) {
           return ok(await rt.duplicateBot(body.id))
         case 'set-prefs':
           await rt.load()
-          await setPrefs(body, requests, { remote })
+          await setPrefs(body, requests, { remote, authorize: caller?.authorize })
           return ok(state.prefs)
         case 'exchange': {
           await rt.load()
