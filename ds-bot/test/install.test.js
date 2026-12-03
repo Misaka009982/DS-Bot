@@ -264,6 +264,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'effect ds-bot: 增补工作区资源',
     'effect ds-bot: 增补服务器终端',
     'on session/event',
+    'on agent/disposed',
     'on workspace/session-stop',
     'effect ds-bot: 私聊目标提示',
     'prompt bot-private-goal 650',

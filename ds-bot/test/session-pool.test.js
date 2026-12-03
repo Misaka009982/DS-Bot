@@ -311,8 +311,26 @@ test('增补干净新建在暂停目标及准备新段期间保护新旧 Session
     const result = await request
     assert.equal(result.sessionId, freshId)
     assert.equal(rt.chatOf(bot.id), freshId)
-    assert.ok(root.workspaceRegistry.archivedSessionIds.includes(sid))
+    assert.equal(rt.schedulesPending(), true, '夹具尚未挂载定时服务，旧段须先保留')
+    assert.ok(rt.state.switching[sid], '延迟归档保留恢复标记')
+    assert.equal(root.workspaceRegistry.archivedSessionIds.includes(sid), false)
     assert.equal(rt.sessionPoolStats().activeLeases, 0)
+    // 可选定时服务晚挂载后触发原恢复流程，不能把换段成功当作归档完成。
+    const reminder = { id: 'kept-reminder', status: 'paused', target: { kind: 'session', sessionId: sid } }
+    root.provide('schedule', {
+      catalog: async () => [reminder],
+      edit: async ({ id, action, patch }) => {
+        assert.equal(id, reminder.id)
+        assert.equal(action, 'update')
+        assert.equal(patch.target.sessionId, freshId)
+        reminder.target = patch.target
+      },
+    })
+    await settle(() => root.workspaceRegistry.archivedSessionIds.includes(sid) && rt.state.switching[sid] === undefined,
+      5000, '定时服务挂载后旧段应完成归档并清理恢复标记')
+    assert.ok(root.workspaceRegistry.archivedSessionIds.includes(sid))
+    assert.equal(reminder.target.sessionId, freshId)
+    assert.equal(reminder.status, 'paused')
     assert.ok((await rt.evictIdleSessions({ forceIds: [freshId] })).evicted.includes(freshId))
   } finally {
     pauseGate.resolve()
