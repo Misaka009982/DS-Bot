@@ -265,6 +265,8 @@ function installOwnedPresetHarness(host, entries) {
       },
     },
     agents: {
+      // 此夹具模拟支持会话池的新版 Registry，记录均处于已结束轮次。
+      turnBoundaryOf: () => ({ openTurnStartSeq: null, lastTurn: 1 }),
       get: sessionId => live.get(sessionId),
       list: () => [...live.values()],
       create: async (options) => publish(options.sessionId, options, {
