@@ -469,6 +469,7 @@ test('strict Cordis 4.2 hot reload: Context.root binds created and resumed Agent
       list: () => [...agentMap.values()],
       get: id => agentMap.get(id),
       requireFactory: () => {},
+      turnBoundaryOf: () => ({ openTurnStartSeq: null, lastTurn: 0 }),
       create: async ({ sessionId, meta }) => {
         ownerLog.push({ op: 'create', sessionId, owner: callerLabel })
         const agent = {

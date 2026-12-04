@@ -21,7 +21,7 @@
 | 聊天附件 | 桌面保留上游 `stage-file`／`send`；远程增补只补分片、配对设备归属和提交状态查询，最终发送继续复用上游 `sendUser` 与 DSH `fileUploads` |
 | 工作区、终端及委派 | 上游桌面实现保持原样；其 `workspace-*`／`terminal-*`／`session-*` 是本机端点。远程继续使用增补协议、真实父子归属、受限根和逐设备读写授权，不放开上游本机端点 |
 | 记忆模型及开关 | 采用上游自动回顾的开关、取消和冷读取；增补 `memoryModel` 统一覆盖回顾／整理／摘要／学习及本地 CLI 辅助请求，优先于上游 `memoryReviewModel`，省略默认思考档位，失败不回退。清除统一配置后恢复上游路线 |
-| 会话内存 | 采用上游 `sessionPool` 管理空闲卸载与透明恢复，历史读取使用 `resolveLiveAgent`／`inspectSession`，不保留旧 `extraHistoryAgent` 包装；增补新建、主 Bot 管理和目标续跑在多步异步操作中持有租约，释放 Agent 时清理目标缓存 |
+| 会话内存 | DSH 新版 Registry 提供 `turnBoundaryOf` 时，采用上游 `sessionPool` 管理空闲卸载与透明恢复；旧版交由宿主 `sessionController` 创建／恢复／分叉，避免误装新版模型选择钩子。历史仍走冷读取，增补多步异步操作继续持有租约 |
 | 学习提案 | 复用上游提案内容、结算与批准／拒绝入口；保留用户要求的独立设备开关，并在执行前重新校验授权 |
 
 ## 独立模块
@@ -48,7 +48,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 37 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -58,6 +58,7 @@
 | `host/turns.js` | 结算后通知私聊目标，停止入口冻结后续续跑；阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery；保留上游事件轮次和空值处理 |
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护 |
 | `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
+| `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
 | `host/api/runs.js` | 群聊 API 结算额外检查当前编排 Session 的活动轮次，避免界面刷新或工具回执提前完成空结果；保留成员、批次和协调账本检查，不改变消息投递 |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
 | `host/remote.js` | Gateway 不得冒充已配对设备，不得修改电脑授权 |
@@ -112,11 +113,19 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 旧版缺少来源字段，或当前私聊已换到新 Session 时，允许该 Bot 当前私聊新开始并正常完成的一轮确认恢复；后台／其他群会话和仅 `yielded` 不走这条兼容路径。跨 Session 的序号分别记录，不比较大小；`bot.recovery` 只保留真实存在的失败字段，跨会话时另外记录 `failedSessionId`。清除后沿用原保存和收件箱派生逻辑，历史错误不删除，凭据／模型变更的原清理路径不变。截图不能确定用户现场属于哪一种旧状态；源码与回归定义覆盖这两条可静态确认的残留路径，实机结果仍需新版安装后确认。
 
+## 旧 DSH 会话恢复兼容（1.6.1）
+
+上游 [#3109](https://github.com/Fei-Craft/DS-Bot/issues/3109) 与用户重启续跑报告一致。公开 SDK `0.2.1-rc.2` 的 `installModelSelection(agentCtx, selection)` 需要调用方持有的选择状态，`agent/pre-step` 没有 `modelSelection`；`0.2.2-rc.5` 则由 Agent 自身维护模型，单参钩子读取轮次固定的 `modelSelection`。v0.4.6 会话池采用后者，旧宿主导入旧钩子时缺少 `selection`，备用钩子在已有请求头时访问缺失的 `modelSelection.provider`。
+
+仅收紧 `canOwnAgents` 的能力条件，以新版 Registry 的公开 `turnBoundaryOf` 为保守接管门槛。旧宿主使用既有 `sessionController.create`／`resolveAgent`／`fork`，由原生路径安装并维护选择状态；不通过省略报错字段或全局默认模型替换会话原模型。代价是旧宿主不享有本会话池的空闲卸载。此判断与三份真实 SDK 的恢复／分叉／选择行为一并验证，同步新上游时须重新核对契约。
+
+热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
+
 ## 升级顺序
 
 1. 用户明确选定下一份正式 Release，记录 tag 与完整提交。
 2. 在独立干净目录验证原版插件、link、手机与桌面构建；不要先带入增补。
-3. 比较清单中的 37 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
+3. 比较清单中的 38 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
 4. 只移植独立目录和逐个固定接入点。未知协议／任务状态应失败或跳过，不静默猜测。
 5. 更新 `manifest.json`、检查脚本、固定测试及 release workflow 中原版 checkout 的 SHA；重新编号增补／包版本。
 6. 重新生成 `client.js`／`link.js`／`office.js`，运行双方独立验证。若原版失败，优先定位上游／环境；原版成功而增补失败，再定位增补。

@@ -202,7 +202,10 @@ export function install(rt) {
 
   const canOwnAgents = () => {
     const agents = ownerAgents()
+    // 旧 Registry 的模型选择由 SessionController 持有，不能安装新版 pre-step 钩子。
+    // 仅在新版公开轮次接口存在时接管；否则沿用宿主的创建、恢复与分叉路径。
     return hasFactory(agents)
+      && typeof agents.turnBoundaryOf === 'function'
       && typeof agents.get === 'function'
       && typeof service('sessionQuery')?.observeSession === 'function'
       && typeof service('agentDefaultModel')?.currentSelection === 'function'
