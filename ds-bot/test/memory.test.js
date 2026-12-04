@@ -175,7 +175,8 @@ function start({ home = mkdtempSync(join(tmpdir(), 'ds-bot-memory-')), replies =
     route = options
     return register(options)
   }
-  rt = createRuntime(ctx, { home, ...config })
+  // 本文件驱动显式轮次回顾；启动补回顾由 memory-isolation-durability.test.js 单独验证。
+  rt = createRuntime(ctx, { home, memoryReviewCatchupDelayMs: 60_000, ...config })
   const call = async (endpoint, payload) => {
     const response = await route.fetch(new Request('http://localhost/api/bot', { method: 'POST', body: JSON.stringify({ endpoint, payload }) }))
     return response.json()
