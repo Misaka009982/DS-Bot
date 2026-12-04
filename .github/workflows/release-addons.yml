@@ -107,7 +107,6 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         dsh: ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.5']
     env:
-      DSH_HARNESS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
       DSH_COMPAT_MODE: ${{ startsWith(matrix.dsh, '0.2.1-') && 'legacy' || 'modern' }}
     steps:
       - uses: actions/checkout@v4
@@ -116,9 +115,13 @@ jobs:
           node-version: 24
       - name: 在临时目录安装固定版本 SDK
         shell: pwsh
+        env:
+          DSH_HARNESS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
         run: npm install --prefix "$env:DSH_HARNESS" --no-package-lock --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" "@deepseek-ai/dsh-agent-loop-testkit@${{ matrix.dsh }}"
       - name: 验证真实宿主会话恢复
         working-directory: ds-bot
+        env:
+          DSH_HARNESS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
         run: node --import ./test/harness-resolve.mjs --test --test-timeout=60000 --test-force-exit test/session-pool-compat.test.js
 
   release:
