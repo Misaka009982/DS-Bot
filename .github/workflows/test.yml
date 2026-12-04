@@ -14,15 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         revision:
-          - 5af851bb634f97f6db3c12bc08d0bd68204ec292
-          - 3436cb7df451d4107e756dd855414bbb754e62e8
+          - 1f157191a0d09d28155da31392b4f484523bf314
         area:
           - name: api
             file: external-api.test.js
             pattern: a group run only tracks replies after its own message has arrived
+            related: test/external-api*.test.js test/phone.test.js
           - name: memory
             file: memory.test.js
             pattern: when a turn ends, the memory review keeps what the user said
+            related: test/memory.test.js test/memory-isolation-durability.test.js
     defaults:
       run:
         shell: bash
@@ -46,6 +47,9 @@ jobs:
         working-directory: subject/ds-bot
       - name: 保留原断言并增加事件顺序观测
         run: node ../diagnostics/addons/probe-v046-windows.mjs ${{ matrix.area.name }}
-      - name: 复现固定上游和增补候选的失败
+      - name: 复验原失败断言及事件顺序
         run: node --import ./test/harness-resolve.mjs --test --test-name-pattern="${{ matrix.area.pattern }}" test/${{ matrix.area.file }}
+        working-directory: subject/ds-bot
+      - name: 验证相关完整测试文件
+        run: node --import ./test/harness-resolve.mjs --test ${{ matrix.area.related }}
         working-directory: subject/ds-bot
