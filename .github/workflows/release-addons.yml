@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      compat_only:
+        description: '仅执行真实 DSH 跨版本会话恢复回归'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ concurrency:
 jobs:
   baseline:
     name: 原版正式提交独立验证
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'addons-v')
+    if: (github.event_name == 'workflow_dispatch' && inputs.compat_only != true) || startsWith(github.event.release.tag_name, 'addons-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +52,7 @@ jobs:
 
   addons:
     name: 增补版验证与 npm pack
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'addons-v')
+    if: (github.event_name == 'workflow_dispatch' && inputs.compat_only != true) || startsWith(github.event.release.tag_name, 'addons-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,10 +97,34 @@ jobs:
           path: dist-addons/*
           if-no-files-found: error
 
+  dsh-compat:
+    name: 会话恢复 · DSH ${{ matrix.dsh }} · ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'addons-v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        dsh: ['0.2.1-rc.2', '0.2.1-rc.5', '0.2.2-rc.5']
+    env:
+      DSH_HARNESS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
+      DSH_COMPAT_MODE: ${{ startsWith(matrix.dsh, '0.2.1-') && 'legacy' || 'modern' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 在临时目录安装固定版本 SDK
+        shell: pwsh
+        run: npm install --prefix "$env:DSH_HARNESS" --no-package-lock --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" "@deepseek-ai/dsh-agent-loop-testkit@${{ matrix.dsh }}"
+      - name: 验证真实宿主会话恢复
+        working-directory: ds-bot
+        run: node --import ./test/harness-resolve.mjs --test --test-timeout=60000 --test-force-exit test/session-pool-compat.test.js
+
   release:
     name: 仅上传 GitHub Releases
     if: github.event_name == 'release'
-    needs: [baseline, addons]
+    needs: [baseline, addons, dsh-compat]
     runs-on: ubuntu-latest
     permissions:
       contents: write
