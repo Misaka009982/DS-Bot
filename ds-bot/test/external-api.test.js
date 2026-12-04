@@ -1316,6 +1316,7 @@ test('group chat multi-member batch settlement collects ordered replies', async 
         room.log.push({ seq: 2, botId: 'b2', who: 'Analyst', text: 'Here is the analysis', time: Date.now() })
         activeFlag = false
         emitSessionEvent(sessionId, { type: 'tool/result', seq: nextSeq(), time: Date.now(), data: { message: { toolCallId: 'rel_1', content: [{ type: 'text', text: '{}' }] } } })
+        emitSessionEvent(sessionId, { type: 'turn/end', seq: nextSeq(), time: Date.now(), data: { turn: 1, reason: { kind: 'completed' } } })
         rt.publishFeed?.('room', { roomId: room.id })
       }, 35)
     },
@@ -1632,6 +1633,63 @@ test('a group run only tracks replies after its own message has arrived', { time
   await secondAdmitted.promise
   replies.get('Second request')('Second reply')
   assert.equal((await getRun(second.runId)).output.text, 'Chief: Second reply')
+})
+
+test('群聊 API 等编排轮次及成员结束，不被刷新、系统通知或工具回执提前结清', { timeout: 10_000 }, async t => {
+  const { h, first, getRun, resume, firstSendFinished, firstAdmitted } = await queuedGroupRun(t)
+  resume()
+  await firstSendFinished
+  await firstAdmitted
+  const room = h.rt.roomOf('r1')
+  const running = async (text = '') => {
+    const run = await getRun(first.runId)
+    assert.equal(run.status, 'running')
+    assert.equal(run.output.text, text)
+  }
+
+  h.rt.publishFeed('room', { roomId: room.id })
+  // 同时覆盖 user/message 自动挂载的 150ms 防抖通知。
+  await delay(220)
+  await running()
+  room.log.push({ seq: ++room.seq, who: 'User', text: 'First request', time: Date.now() })
+  h.rt.publishFeed('room', { roomId: room.id })
+  await running()
+  room.log.push({ seq: ++room.seq, who: 'DS Bot', kind: 'notice', text: 'Preparing the group round', time: Date.now() })
+  h.rt.publishFeed('room', { roomId: room.id })
+  await running()
+
+  h.emitSessionEvent('r1', { type: 'tool/call', seq: 500, time: Date.now(), data: { callId: 'relay', name: 'group_relay' } })
+  await h.rt.save()
+  await running()
+  h.emitSessionEvent('r1', { type: 'tool/result', seq: 501, time: Date.now(), data: { message: { toolCallId: 'relay', content: [{ type: 'text', text: '{}' }] } } })
+  await running()
+
+  h.emitSessionEvent('g_b2', { type: 'turn/start', seq: 600, time: Date.now(), data: { turn: 1 } })
+  room.log.push({ seq: ++room.seq, botId: 'b1', who: 'Chief', text: 'Handing off to Analyst', time: Date.now() })
+  h.rt.publishFeed('room', { roomId: room.id })
+  await running('Chief: Handing off to Analyst')
+  h.emitSessionEvent('r1', { type: 'turn/end', seq: 502, time: Date.now(), data: { turn: 1, reason: { kind: 'completed' } } })
+  await running('Chief: Handing off to Analyst')
+
+  room.log.push({ seq: ++room.seq, botId: 'b2', who: 'Analyst', text: 'Analysis ready', time: Date.now() })
+  h.emitSessionEvent('g_b2', { type: 'turn/end', seq: 601, time: Date.now(), data: { turn: 1, reason: { kind: 'completed' } } })
+  const settled = await getRun(first.runId)
+  assert.equal(settled.status, 'completed')
+  assert.equal(settled.output.text, 'Chief: Handing off to Analyst\n\nAnalyst: Analysis ready')
+})
+
+test('群聊 API 无成员发言时仍在编排轮次结束后正常结清', { timeout: 10_000 }, async t => {
+  const { h, first, getRun, resume, firstSendFinished, firstAdmitted } = await queuedGroupRun(t)
+  resume()
+  await firstSendFinished
+  await firstAdmitted
+  h.rt.publishFeed('room', { roomId: 'r1' })
+  await delay(220)
+  assert.equal((await getRun(first.runId)).status, 'running')
+  h.emitSessionEvent('r1', { type: 'turn/end', seq: 500, time: Date.now(), data: { turn: 1, reason: { kind: 'completed' } } })
+  const settled = await getRun(first.runId)
+  assert.equal(settled.status, 'completed')
+  assert.equal(settled.output.text, '')
 })
 
 test('a stored run.error carrying host paths is sanitized on the REST and MCP wire end to end', async (t) => {

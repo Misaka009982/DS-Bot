@@ -930,6 +930,10 @@ export function createRunCoordinator(rt, auth) {
   }
 
   function isRoomSettled(roomId) {
+    // 界面刷新和工具回执可能先于群聊编排轮次结束，不能据此提前结清 API 请求。
+    const room = rt.roomOf(roomId)
+    const sessionId = room === undefined ? undefined : rt.sessionOfRoom(room)
+    if (sessionId !== undefined && rt.live.get(sessionId)?.turn !== undefined) return false
     if (rt.roomActive?.(roomId) === true) return false
     const working = rt.roomWorkView?.()[roomId] ?? []
     if (working.length > 0) return false
