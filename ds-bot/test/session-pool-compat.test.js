@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -99,7 +100,6 @@ async function host(directory, { roots, sessionIds = [], fallback = false, diagn
   const select = (sessionId, model, reasoningEffort) => root.sessionController.selectModel({
     sessionId, provider: 'compat', model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
   })
-  let requestId = 0
   const send = async (sessionId, text) => {
     const ended = Promise.withResolvers()
     const off = root.on('session/event', (session, event) => {
@@ -107,7 +107,7 @@ async function host(directory, { roots, sessionIds = [], fallback = false, diagn
     })
     diagnostic(`发送：${text}`)
     try {
-      await root.sessionController.prompt({ sessionId, content: [{ type: 'text', text }], requestId: `compat-${++requestId}` }, new AbortController().signal)
+      await root.sessionController.prompt({ sessionId, content: [{ type: 'text', text }], requestId: `compat-${randomUUID()}` }, new AbortController().signal)
       const reason = await ended.promise
       diagnostic(`轮次结束：${text}，${JSON.stringify(reason)}`)
       assert.notEqual(reason.kind, 'error', JSON.stringify(reason))
