@@ -24,7 +24,7 @@ const textOf = message => (message?.content ?? []).map(block => block.text ?? ''
 
 // 同一组真实持久化／AgentLoop／SessionController 回归分别在旧、新 SDK 执行。
 // 只模拟不出网的模型服务与无关的上传、连接服务，不模拟模型选择或恢复过程。
-async function host(directory, { roots, sessionIds = [], fallback = false }) {
+async function host(directory, { roots, sessionIds = [], fallback = false, diagnostic }) {
   const root = new Context()
   roots.push(root)
   await mountAgentLoopTestDependencies(root)
@@ -105,11 +105,14 @@ async function host(directory, { roots, sessionIds = [], fallback = false }) {
     const off = root.on('session/event', (session, event) => {
       if (session.id === sessionId && event.type === 'turn/end') ended.resolve(event.data.reason)
     })
+    diagnostic(`发送：${text}`)
     try {
       await root.sessionController.prompt({ sessionId, content: [{ type: 'text', text }], requestId: `compat-${++requestId}` }, new AbortController().signal)
       const reason = await ended.promise
+      diagnostic(`轮次结束：${text}，${JSON.stringify(reason)}`)
       assert.notEqual(reason.kind, 'error', JSON.stringify(reason))
       await root.agents.get(sessionId).whenIdle()
+      diagnostic(`已空闲：${text}`)
     } finally {
       off()
     }
@@ -125,7 +128,9 @@ for (const fallback of [false, true]) {
       for (const root of roots) await root.fiber.dispose()
       rmSync(directory, { recursive: true, force: true, maxRetries: 5 })
     })
-    const first = await host(directory, { roots, fallback })
+    const diagnostic = text => t.diagnostic(text)
+    const first = await host(directory, { roots, fallback, diagnostic })
+    diagnostic('首个宿主已加载')
     const savedId = await first.create()
     await first.select(savedId, 'saved', 'high')
     await first.send(savedId, 'remember-before-restart')
@@ -137,9 +142,12 @@ for (const fallback of [false, true]) {
     await first.select(pendingId, 'pending')
     await first.root.sessions.flush(first.root.agents.get(savedId).session)
     await first.root.sessions.flush(first.root.agents.get(pendingId).session)
+    diagnostic('正在退出首个宿主')
     await first.root.fiber.dispose()
+    diagnostic('首个宿主已退出')
 
-    const second = await host(directory, { roots, sessionIds: [savedId, pendingId], fallback })
+    const second = await host(directory, { roots, sessionIds: [savedId, pendingId], fallback, diagnostic })
+    diagnostic('恢复宿主已加载')
     assert.equal(second.root.agents.get(savedId), undefined)
     await second.rt.readSessionHeader(savedId)
     assert.equal(second.root.agents.get(savedId), undefined, '冷读取不能唤醒会话')
@@ -155,6 +163,7 @@ for (const fallback of [false, true]) {
     assert.equal(second.requests.at(-1).model, 'pending')
     assert.equal(second.requests.at(-1).reasoningEffort, undefined, '未指定档位不能继承上一模型的 high')
 
+    diagnostic('正在创建分叉会话')
     const forked = await second.rt.forkManagedSession({ sessionId: savedId })
     second.markTeam(forked.sessionId)
     await second.send(forked.sessionId, 'continue-fork')
@@ -168,6 +177,7 @@ for (const fallback of [false, true]) {
     await second.send(forked.sessionId, 'fork-stays-isolated')
     assert.equal(second.requests.at(-1).model, 'saved', '模型切换不能串到另一会话')
 
+    diagnostic('正在检查空闲卸载')
     const evicted = await second.rt.evictIdleSessions({ idleUnloadMs: 0 })
     if (legacy) {
       assert.deepEqual(evicted.evicted, [])
