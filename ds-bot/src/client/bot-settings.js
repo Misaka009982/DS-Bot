@@ -23,7 +23,7 @@ import { PrivateGoal } from './extras/private-goal.js'
 import { ESCAPE_PRIORITY, useEscape } from './overlay-hooks.js'
 import { ApprovalSettings } from './approval-settings.js'
 import { BotConnectors } from './bot-connectors.js'
-import { InlineText, SettingCard as Card, SettingRow, Switch, SwitchRow } from './ui/controls.js'
+import { Choice, InlineText, SettingCard as Card, SettingRow, Switch, SwitchRow } from './ui/controls.js'
 
 export { Card, InlineText, Switch, SwitchRow }
 
@@ -207,7 +207,7 @@ export function BotSettingsForm({ bot, roster, actions, run }) {
     h(Card, { title: t('Profile') },
       h(Row, { label: t('Name') }, h(InlineText, { label: t('Name'), value: bot.name, placeholder: 'Bob', required: true, maxLength: 40, disabled: readOnly, onSave: name => save({ name }) })),
       h(Row, { label: t('Label'), hint: t('Optional. Shown under the name.') }, h(InlineText, { label: t('Label'), value: bot.role, placeholder: t('Research, admin…'), maxLength: 24, disabled: readOnly, onSave: role => save({ role }) }))),
-    h(BotExtras, { bot, roster, actions, run, Card, Row, Switch }),
+    h(BotExtras, { bot, roster, actions, run, Card, Row, Switch, Choice }),
     h(RunModeCard, { bot, roster, actions, run, Card, disabled: readOnly },
       h('div', { className: 'bt-set-row bt-bs-row' },
         h('span', { className: 'bt-set-copy' }, h('span', { className: 'bt-bs-label' }, t('Model')), modelNote ? h('span', { className: 'bt-set-hint' }, modelNote) : null),

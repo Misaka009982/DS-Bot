@@ -12,7 +12,7 @@
   "packageName": "ds-bot",
   "nodeVersion": "24",
   "generated": ["ds-bot/client.js", "ds-bot/link.js", "ds-bot/office.js"],
-  "modules": ["ds-bot/src/host/extras/", "ds-bot/src/client/extras/", "ds-bot/src/shared/extras/", "mobile/src/extras/", "link/src/extras/"],
+  "modules": ["ds-bot/src/host/extras/", "ds-bot/src/client/extras/", "ds-bot/src/shared/extras/", "mobile/src/extras/", "link/src/extras/", "app/ui/src/lazy-client/extra-tools-lazy.js"],
   "hooks": [
     { "path": "ds-bot/index.js", "anchor": "import * as extras from './src/host/extras/index.js'" },
     { "path": "ds-bot/src/host/turns.js", "anchor": "rt.extraGoalTurnEnded?.(id,", "anchors": ["const goalPause = rt.extraPauseGoal?.(botId)", "void rt.extraPauseGoal?.(botId)", "const unblockBot = (botId, id, session, turn, event, watched, started) => {"] },
@@ -42,7 +42,7 @@
     { "path": "ds-bot/src/client/cells.js", "anchor": "h(NativeTools, {", "anchors": ["groupToolRows(sourceItems, sessionId)", "useExtraToolGroups?.(groups => groups.get(node?.key))"] },
     { "path": "ds-bot/src/client/bot-tasks.js", "anchor": "h(MessageNote, {" },
     { "path": "app/ui/src/chat-transcript.js", "anchor": "await extraChatRead(call," },
-    { "path": "app/vite.config.js", "anchor": "if (target === pluginPrimitives) return primitives" },
+    { "path": "app/vite.config.js", "anchor": "if (target === pluginPrimitives) return primitives", "anchors": ["['extras/tools.js', resolve(lazyClientDir, 'extra-tools-lazy.js')]"] },
     { "path": "ds-bot/src/client/team-core/pull.js", "anchor": "{ key: 'extras', mode: 'json', fallback: null }" },
     { "path": "mobile/src/connection.ts", "anchor": "extras?: { schema:", "anchors": ["defaults?: { schema:"] },
     { "path": "mobile/src/team/link.ts", "anchor": "permissionWrite(endpoint, payload)" },

@@ -54,6 +54,7 @@ const EAGER_IMPORTERS = new Set([
   'app/ui/src/markdown-image.js',
 ])
 const SCOPED_LAZY_ALIASES = new Map([
+  ['extras/tools.js', resolve(lazyClientDir, 'extra-tools-lazy.js')],
   ['avatar/live.js', resolve(lazyClientDir, 'avatar-live-lazy.js')],
   ['agent-badge.js', resolve(lazyClientDir, 'agent-badge-lazy.js')],
   ['overlays.js', resolve(here, 'ui/src/overlays-lazy.js')],

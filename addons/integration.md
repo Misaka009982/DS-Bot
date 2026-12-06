@@ -45,6 +45,7 @@
 | `ds-bot/src/shared/extras/` | 纯文本脱敏、增补文案与服务器配对名称校验／二维码元数据更新 |
 | `ds-bot/src/client/extras/` | 电脑设置、设备授权、折叠工具与消息读取适配；网页文件参数由 `file-tools.js` 呈现，`file-arguments.js` 只解释完整参数 |
 | `app/ui/src/myers-diff.js` | 网页文件预览的只读算法依赖，直接复用现有上游导出并在 CI 随 `client.js` 打包；不加载桌面运行器或文件访问。开发容器通过 `docker-compose.dev.yml` 将该文件只读挂载到 `/app/app/ui/src/myers-diff.js`，容器回归保持同一挂载 |
+| `app/ui/src/lazy-client/extra-tools-lazy.js` | 复用桌面已有的可重试分块加载，工具详情不进入首屏必需 JS；插件单包入口不变 |
 | `mobile/src/extras/` | 手机安全开关、工具详情、待办与后台任务阅读 |
 | `link/src/extras/device-name.ts` | 已认证设备名称清理／刷新，不参与权限判断 |
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |

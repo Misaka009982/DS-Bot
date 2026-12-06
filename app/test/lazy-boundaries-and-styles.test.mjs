@@ -65,6 +65,22 @@ test('lazy Settings page wrappers install all cross-page CSS dependencies and av
   assert.doesNotMatch(shortcutsCss, /\.bt-kbd\{|\.bt-kbd-group\{|\.bt-palette-kbd\{/, 'SHORTCUTS_PAGE_CSS must not duplicate .bt-kbd* rules from SHELL_CSS')
 })
 
+test('增补工具延迟入口不加载空列表，并完整传递身份、权限与工具参数', async () => {
+  const { ToolSteps, NativeTools, MessageNote } = await import('../ui/src/lazy-client/extra-tools-lazy.js')
+  assert.equal(ToolSteps({ entry: { tools: [] } }), null)
+  assert.equal(NativeTools({ calls: [] }), null)
+  for (const [view, props] of [
+    [ToolSteps, { entry: { tools: [{ name: 'write', callId: 't1' }], sessionId: 's1' }, fullMessages: true, workDir: '/work' }],
+    [NativeTools, { calls: [{ name: 'bash', callId: 't2' }], sessionId: 's1', turn: 2, workDir: '/work' }],
+    [MessageNote, { item: { kind: 'internal', text: 'collaboration' } }],
+  ]) {
+    const node = view(props)
+    assert.equal(node.type, Symbol.for('react.suspense'))
+    assert.equal(node.props.fallback, null)
+    assert.deepEqual(node.props.children.props, props)
+  }
+})
+
 test('createChunkLoader passes bustedUrl to parameterized custom loaders instead of bypassing them (B1)', async () => {
   const { createChunkLoader } = await import('../ui/src/retryable-lazy.js')
   const calls = []

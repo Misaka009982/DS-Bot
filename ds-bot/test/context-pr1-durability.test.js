@@ -250,21 +250,23 @@ test('B1: idle checkContext skips pruning when savings cannot drop below check l
 test('B2: mid-turn pruning prunes older oversized tool results first and leaves current turn tool output intact', async (t) => {
   const oldHugeOutput = 'OLD_BUILD_LOG_CHUNK '.repeat(5_000) // ~100,000 chars (~25k tokens)
   const freshOutput = `FRESH_HEAD ${'FRESH_MIDDLE_KEEP '.repeat(600)} FRESH_TAIL` // ~10,800 chars (>8192)
-  const { rt, agent, calls, runTurn } = await bootRealDshBot(t, {
+  const { root, rt, agent, calls, runTurn } = await bootRealDshBot(t, {
     contextWindow: 50_000,
     defaultMaxTokens: 4_000,
-    checkRatio: 0.8, // usable=46k, check=36.8k, hard=43.7k
+    // 增补工具也占固定上下文；首轮必须低于检查线，硬线仍保持 43.7k。
+    checkRatio: 0.85, // usable=46k, check=39.1k, hard=43.7k
     withPruner: true,
     toolExecute: async ({ path }) => (path === 'old.log' ? oldHugeOutput : freshOutput),
     onTurn: (step) => {
       if (step === 1) return { toolCall: { id: 'tc-old', name: 'inspect_file', args: { path: 'old.log' } }, usage: { inputTokens: 2_000, outputTokens: 100 } }
-      if (step === 2) return { text: 'Checked old.log', usage: { inputTokens: 28_000, outputTokens: 100 } } // below check=36.8k
+      if (step === 2) return { text: 'Checked old.log', usage: { inputTokens: 28_000, outputTokens: 100 } } // 低于首轮 39.1k 检查线
       if (step === 3) return { toolCall: { id: 'tc-fresh', name: 'inspect_file', args: { path: 'fresh.log' } }, usage: { inputTokens: 44_500, outputTokens: 100 } }
       return { text: 'USED_FRESH_LOG_INTACT', usage: { inputTokens: 20_000, outputTokens: 100 } }
     },
   })
 
   await runTurn('Inspect old.log')
+  assert.ok(root.tokenMeter.measure(agent.session).totalTokens < 39_100, '首轮含全部工具开销仍须低于检查线，不能提前预约裁剪')
   assert.equal(agent.session.snapshotEvents().some(ev => ev.type === 'compaction/prune'), false)
 
   await runTurn('Now inspect fresh.log')

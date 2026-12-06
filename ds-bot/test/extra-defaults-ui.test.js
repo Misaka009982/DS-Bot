@@ -39,7 +39,7 @@ function component(name, { supported = true, readOnly = false, save = () => Prom
   }
   const render = () => {
     slot = 0
-    return module.exports[name]({ bot, roster, entry, readOnly, actions, Row: 'row', Card: 'card', Switch: 'switch',
+    return module.exports[name]({ bot, roster, entry, readOnly, actions, Row: 'row', Card: 'card', Switch: 'switch', Choice: 'choice',
       run: pending => {
         const current = pending.catch(error => { errors.push(error.message); return false })
         runs.push(current)
@@ -95,18 +95,19 @@ test('通用基础仅保留默认归档入口，旧服务器隐藏且保存期�
 
 test('Bot 不再显示消息方式，归档仍可跟随默认或单独覆盖', async () => {
   const ui = component('BotExtras')
-  let selects = nodes(ui.render(), 'select')
-  assert.equal(selects.length, 1)
-  assert.deepEqual(selects.map(select => select.props.value), ['inherit'])
+  let choices = nodes(ui.render(), 'choice')
+  assert.equal(choices.length, 1)
+  assert.deepEqual(choices.map(choice => choice.props.value), ['inherit'])
   assert.equal(ui.requests.length, 0)
   ui.bot.extras = { messageMode: 'queue', autoArchive: false }
-  selects = nodes(ui.render(), 'select')
-  assert.deepEqual(selects.map(select => select.props.value), ['off'])
-  selects[0].props.onChange({ target: { value: 'inherit' } })
+  choices = nodes(ui.render(), 'choice')
+  assert.deepEqual(choices.map(choice => choice.props.value), ['off'])
+  choices[0].props.pick('inherit')
   await Promise.all(ui.runs)
   assert.deepEqual(plain(ui.requests), [['bot', { autoArchive: null }]])
   const old = component('BotExtras', { supported: false })
   old.bot.extras = { messageMode: 'queue' }
+  assert.equal(nodes(old.render(), 'choice').length, 0)
   assert.equal(nodes(old.render(), 'select').length, 0)
   assert.equal(nodes(old.render(), 'switch')[0].props.on, false)
   const mobile = readFileSync(new URL('../../mobile/src/extras/settings.tsx', import.meta.url), 'utf8')

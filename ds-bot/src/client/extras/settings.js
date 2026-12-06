@@ -57,7 +57,7 @@ export function MemoryModelSettings({ roster, actions, run, Row, ModelMenu }) {
     : h('span', { className: 'bt-set-hint' }, text('Using review/Bot defaults')))
 }
 
-export function BotExtras({ bot, roster, actions, run, Card, Row, Switch }) {
+export function BotExtras({ bot, roster, actions, run, Card, Row, Switch, Choice }) {
   const [busy, setBusy] = useState(false)
   if (roster.extras?.schema !== 1) return null
   const save = patch => {
@@ -71,10 +71,9 @@ export function BotExtras({ bot, roster, actions, run, Card, Row, Switch }) {
   const disabled = busy || Boolean(roster.readOnly)
   return h(Card, { title: text('Extra settings') },
     h(Row, { label: text('Archive inactive sessions'), hint: text('Only ended background sessions and earlier parts inactive for over 24 hours. Keeps history; skips queues, approvals and running work.'), stack: Boolean(defaults) },
-      defaults ? h('select', { className: 'bt-input', value: archiveMode, disabled, 'aria-label': text('Archive inactive sessions'),
-        onChange: event => save({ autoArchive: event.target.value === 'inherit' ? null : event.target.value === 'on' }) },
-      h('option', { value: 'inherit' }, text('Follow basic settings ({value})', { value: text(defaults.autoArchive ? 'On' : 'Off') })),
-      h('option', { value: 'on' }, text('On')), h('option', { value: 'off' }, text('Off')))
+      defaults ? h(Choice, { value: archiveMode, disabled, label: text('Archive inactive sessions'), translate: false,
+        pick: value => save({ autoArchive: value === 'inherit' ? null : value === 'on' }),
+        options: [['inherit', text('Follow basic settings ({value})', { value: text(defaults.autoArchive ? 'On' : 'Off') })], ['on', text('On')], ['off', text('Off')]] })
         : h(Switch, { label: text('Archive inactive sessions'), on: archive, disabled, onChange: autoArchive => save({ autoArchive }) })))
 }
 

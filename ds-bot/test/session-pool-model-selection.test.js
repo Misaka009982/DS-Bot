@@ -12,6 +12,8 @@ function poolHarness({ observation, agent, loader, selectionFor } = {}) {
     list: () => [],
     create: async () => { throw new Error('not exercised') },
     requireFactory: () => {},
+    // 本夹具测试可接管 Registry 内不同 Agent 的模型契约；旧宿主整体回退另有真实 SDK 回归。
+    turnBoundaryOf: () => undefined,
     async resume(request) {
       resumeCalls.push(request)
       const agentCtx = {

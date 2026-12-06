@@ -1699,8 +1699,10 @@ test('real DSH runtime: idle compactNow overflow wraps cause in ManualCompaction
     checkRatio: 0.5,
     withPruner: false,
     onTurn: async (step) => {
-      if (step === 1) return { text: 'Initial answer.', usage: { inputTokens: 16_000, outputTokens: 200 } }
-      return { text: 'Continued on fresh part.', usage: { inputTokens: 1_500, outputTokens: 100 } }
+      // 用量覆盖真实基础提示与增补工具（约 12k），避免假报 1.5k 被计量器舍弃。
+      // 首轮越过 14k 检查线；溢出后学到 18.18k 窗口，新轮 13.1k 仍低于 15.37k 硬线。
+      if (step === 1) return { text: 'Initial answer.', usage: { inputTokens: 20_000, outputTokens: 200 } }
+      return { text: 'Continued on fresh part.', usage: { inputTokens: 13_000, outputTokens: 100 } }
     },
     onSteward: async () => ({ text: JSON.stringify({ action: 'compact', reason: 'condense' }) }),
     onCheckpoint: async () => ({ error: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'Prompt is too long for the model' } }),
