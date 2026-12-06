@@ -48,7 +48,7 @@ export function install(rt) {
       await rt.loadSecrets()
       current()
       if (typeof rt.redactSecrets !== 'function' || rt.secretStoreStatus?.()?.locked !== false) throw resourceFailure('bot/unavailable', '密钥保护服务未就绪，修改详情暂不传输。')
-      const mask = value => redactText(value, rt.redactSecrets)
+      const mask = value => redactText(value, rt.groupVaultMask?.(scope.id) ?? rt.redactSecrets)
       const path = mask(diff.path), oldText = diff.oldText === null ? null : mask(diff.oldText), newText = mask(diff.newText)
       const digest = resourceDigest(JSON.stringify([scope.id, found.event.seq, found.resultSeq, index, path, oldText, newText]))
       if (body.digest !== undefined && body.digest !== digest) throw resourceFailure('bot/stale', '修改详情已变化，请重新读取。')

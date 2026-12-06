@@ -2,8 +2,8 @@
 
 ## 固定基线
 
-- 正式版本：`0.4.6`（`Fei-Craft/DS-Bot`）。
-- 完整提交：`5af851bb634f97f6db3c12bc08d0bd68204ec292`。
+- 正式版本：`0.4.7`（`Fei-Craft/DS-Bot`）。
+- 完整提交：`75ad7f7bd45573c1ed2c9b58dcd41f790c9eb104`。
 - 增补版本／发布 tag／包版本：统一由 `manifest.json` 记录，禁止猜测最新版。
 - 依赖锁文件沿用选定的上游正式提交，不修改 DSH 安装文件或用户的 `.dsh` 数据。
 
@@ -11,15 +11,16 @@
 
 相似功能优先使用上游实现；与用户已确认需求不一致时，只保留必要的增补差异，不用旧补丁覆盖上游新机制。
 
-| 功能 | v0.4.6 的处理 |
+| 功能 | v0.4.7 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
 | Bot 协作、群目标、隐藏工作 | `coordination-db.js`、`dsh-adapter.js`、`resume.js`、`bot-tasks.js`、`groups.js`、`goals.js`、`steer.js` 和 `agent-commands.js` 沿用上游；增补通过现有数据库查询等待，不接入旧 `extraKeepForeground` 例外 |
 | 消息发送与旧后台任务 | 完全沿用上游主对话内 queue／steer 及隐藏委派保护，移除增补默认方式和覆盖模块；旧 Bot 后台任务按上游保留只读历史，退役工具不重新注册 |
 | 目标与新建会话 | 保留用户显式启动的私聊目标和干净新建入口；目标不再限制消息方式，复用上游空闲状态、切段锁、转交及恢复，保留 `agentPreset` |
 | 聊天与工具 | 保留上游桌面 Session 分页、订阅、输入框与专用卡片；普通工具继续按用户要求默认收成一条总数、单项标题、命令与输出三层。群聊增补订阅与上游一样只在群聊且有 feed 时启用 |
-| 聊天附件 | 桌面保留上游 `stage-file`／`send`；远程增补只补分片、配对设备归属和提交状态查询，最终发送继续复用上游 `sendUser` 与 DSH `fileUploads` |
-| 工作区、终端及委派 | 上游桌面实现保持原样；其 `workspace-*`／`terminal-*`／`session-*` 是本机端点。远程继续使用增补协议、真实父子归属、受限根和逐设备读写授权，不放开上游本机端点 |
+| 聊天附件 | 桌面保留上游 `stage-file`／`send`；远程增补只补分片、配对设备归属和提交状态查询，最终发送复用上游 `sendUser`、DSH `fileUploads` 及落盘确认；未确认不报告成功、不自动重发 |
+| 工作区、终端及委派 | 上游桌面实现及本机端点边界保持原样；额外目录新增按 Session 的原生写授权，远程资源仍使用真实父子归属、受限根和逐设备读写授权 |
+| 群聊 API 与私密信息 | 采用 v0.4.7 的编排轮次／跨段结算与匿名密钥投影，移除旧 `api/runs.js` 补丁；增补日志、工具详情、修改和嵌套委派同步套用所属群的投影，不暴露 `vault_shell` 参数 |
 | 记忆模型及开关 | 采用上游自动回顾的开关、取消和冷读取；增补 `memoryModel` 统一覆盖回顾／整理／摘要／学习及本地 CLI 辅助请求，优先于上游 `memoryReviewModel`，省略默认思考档位，失败不回退。清除统一配置后恢复上游路线 |
 | 会话内存 | DSH 新版 Registry 提供 `turnBoundaryOf` 时，采用上游 `sessionPool` 管理空闲卸载与透明恢复；旧版交由宿主 `sessionController` 创建／恢复／分叉，避免误装新版模型选择钩子。历史仍走冷读取，增补多步异步操作继续持有租约 |
 | 学习提案 | 复用上游提案内容、结算与批准／拒绝入口；保留用户要求的独立设备开关，并在执行前重新校验授权 |
@@ -49,7 +50,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 39 个固定接入文件；第 39 个是尚未发布的额外目录权限修复。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件；新增 `extra-folders.js` 接入，同时因上游已有等价修复移除 `api/runs.js` 接入。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -57,11 +58,10 @@
 | --- | --- |
 | `ds-bot/index.js` | 安装一个 `extras` 模块，保留上游模块顺序 |
 | `host/turns.js` | 结算后通知私聊目标，停止入口冻结后续续跑；阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery；保留上游事件轮次和空值处理 |
-| `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护 |
+| `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护；附件通过 `extraConfirmSend` 复用上游最终落盘及换段检查 |
 | `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
 | `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
 | `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
-| `host/api/runs.js` | 群聊 API 结算额外检查当前编排 Session 的活动轮次，避免界面刷新或工具回执提前完成空结果；保留成员、批次和协调账本检查，不改变消息投递 |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
 | `host/remote.js` | Gateway 不得冒充已配对设备，不得修改电脑授权 |
 | `host/parts.js` | 可选增强投影／工具字段；新建会话只替换上下文准备，复用原切段锁／转交／恢复；历史采用上游冷读取，旧任务无法证明历史边界时增补明确拒绝；现有 pre-step 拒绝失效的私聊目标续跑，正常用户输入保持原行为 |
@@ -97,7 +97,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`，只接受 `autoArchive`；回包为 `extras.defaults: { schema: 1, autoArchive }`。全局和 Bot 的旧 `messageMode` 不再参与发送或目标判断，也不回传；两个设置端点写入该字段均返回 `bot/invalid`。保存归档时清理对应废弃字段，失败回退原值；读取不写入存储。
 
-消息完全采用上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 和输入框传入的 mode，不保留发送包装或异步模式上下文。前台／隐藏委派隔离、旧任务只读和真实 queue／steer 行为均采用 v0.4.6；不改已有队列、群聊、协作和定时输入。
+消息完全采用上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 和输入框传入的 mode，不保留发送包装或异步模式上下文。前台／隐藏委派隔离、旧任务只读和真实 queue／steer 行为均采用 v0.4.7；不改已有队列、群聊、协作和定时输入。
 
 归档默认关闭，Bot 的显式 `true`／`false` 优先；缺失或 `null` 跟随团队默认，Web 和手机可恢复“跟随基础设置”。取消原来“选择 queue 就隐式开启归档”的关联，旧的显式归档设置保持不变；原本只靠 queue 隐式开启的 Bot 会跟随默认关闭，需要在通用基础启用默认或单独开启。仍只处理超过 24 小时的已结束旧段，执行前重新核对当前有效开关和原运行保护，不删除历史。保存失败回退，普通默认值不能混写设备授权或权限字段。
 

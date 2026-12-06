@@ -114,7 +114,7 @@ export function install(rt) {
     entry.text = body.text; entry.status = 'sending'
     let dispatched = false
     try {
-      await rt.sendUser({ sessionId: entry.sessionId, content: [], ownerComposer: true, requestId: `deck-attachment:${owner}:${entry.requestId}`,
+      const delivered = await rt.sendUser({ sessionId: entry.sessionId, content: [], ownerComposer: true, requestId: `deck-attachment:${owner}:${entry.requestId}`,
         prepareContent: async sessionId => {
           const current = () => {
             check()
@@ -134,6 +134,10 @@ export function install(rt) {
           return { content, beforePrompt: () => { current(); dispatched = true } }
         },
       })
+      dispatched ||= delivered?.alreadyAdmitted === true
+      if (delivered?.deferred === true || typeof rt.extraConfirmSend === 'function' && !await rt.extraConfirmSend(delivered, entry.sessionId)) {
+        fail('bot/unavailable', '消息尚未确认持久化。')
+      }
       entry.status = 'sent'; entry.message = null
     } catch {
       entry.status = dispatched ? 'unknown' : 'failed'

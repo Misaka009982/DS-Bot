@@ -265,7 +265,7 @@ export function install(rt) {
       throw failure('bot/unavailable', 'Unlock the secrets store before reading delegation records')
     }
   }
-  const childView = (row, parent, notice) => {
+  const childView = (row, parent, notice, scopedMask) => {
     const run = runs.get(runKey(parent, row.id))
     const agent = serviceOf(rt.ctx, 'agents')?.get?.(row.id)
     const local = row.mode !== 'external'
@@ -274,7 +274,7 @@ export function install(rt) {
     const durable = !active && lifecycle === undefined && !['continuable', 'unknown'].includes(row.mode) ? notice?.status : undefined
     const status = active ? 'running' : lifecycle?.status ?? durable ?? 'unknown'
     return { childId: row.id, mode: row.mode, createdAt: row.createdAt,
-      label: row.label === undefined ? null : limitedText(row.label, 256, mask).text,
+      label: row.label === undefined ? null : limitedText(row.label, 256, scopedMask).text,
       status, statusSource: active ? 'live-agent' : lifecycle !== undefined ? 'lifecycle' : durable !== undefined ? 'settlement' : null,
       runId: lifecycle?.runId ?? null, lastSettlement: notice === undefined ? null : { seq: notice.seq, status: notice.status } }
   }
@@ -283,6 +283,8 @@ export function install(rt) {
     if (!rt.extraDelegationsAvailable()) throw unavailable()
     const target = requestOf(body, detail)
     const initial = rootScope(rt, target, access.deviceKind())
+    // 子会话本身没有群归属索引，按已验证的根会话继承上游匿名投影。
+    const scopedMask = text => redactText(text, rt.groupVaultMask?.(target.rootSessionId) ?? rt.redactSecrets)
     const timeout = AbortSignal.timeout(HISTORY_TIMEOUT_MS)
     const fused = AbortSignal.any([stop.signal, timeout, ...(signal === undefined ? [] : [signal])])
     const check = () => {
@@ -335,7 +337,7 @@ export function install(rt) {
             const notices = settlements(catalog)
             const page = rows.slice(offset, offset + target.limit)
             return { schema: 1, rootSessionId: target.rootSessionId, parentSessionId: parent,
-              items: page.map(row => childView(row, parent, notices.get(row.id))),
+              items: page.map(row => childView(row, parent, notices.get(row.id), scopedMask)),
               nextAfterChildId: offset + page.length < rows.length ? page.at(-1).id : null, depthLimit: MAX_DEPTH }
           }
           const row = catalog.rows.get(childId)
@@ -353,15 +355,15 @@ export function install(rt) {
             if (target.cursor !== undefined) throw failure('bot/invalid', 'External delegations have no child history cursor')
             history = { history: 'external', throughSeq: null, events: [], cursor: null, lastTurn: null }
           } else {
-            history = await observe(childId, false, value, view => ({ history: 'session', ...processPage(view, target, mask) }))
+            history = await observe(childId, false, value, view => ({ history: 'session', ...processPage(view, target, scopedMask) }))
           }
           check()
           assertRedaction()
-          const child = childView(value.row, parent, value.notice)
+          const child = childView(value.row, parent, value.notice, scopedMask)
           const run = runs.get(runKey(parent, childId))
-          const noticeText = textBlocks(value.notice?.content, 8192, mask)
+          const noticeText = textBlocks(value.notice?.content, 8192, scopedMask)
           // 缓存已做字段脱敏，只补查新密钥；通用扫描不能把可信遮盖标记再当成原始输入。
-          const output = run?.output?.text == null ? run?.output : limitedText(run.output.text, 8192, rt.redactSecrets)
+          const output = run?.output?.text == null ? run?.output : limitedText(run.output.text, 8192, rt.groupVaultMask?.(target.rootSessionId) ?? rt.redactSecrets)
           const result = child.statusSource === 'lifecycle' && output != null
             ? { source: 'lifecycle', runId: run.runId, ...output, truncated: run.output.truncated || output.truncated }
             : noticeText === null ? null : { source: 'settlement', seq: value.notice.seq, ...noticeText }

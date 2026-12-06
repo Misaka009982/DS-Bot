@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5af851bb634f97f6db3c12bc08d0bd68204ec292
+          ref: 75ad7f7bd45573c1ed2c9b58dcd41f790c9eb104
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -124,10 +124,33 @@ jobs:
           DSH_HARNESS: ${{ runner.temp }}/dsh-compat-${{ matrix.dsh }}
         run: node --import ./test/harness-resolve.mjs --test --test-timeout=60000 --test-force-exit test/session-pool-compat.test.js
 
+  workspace-permissions:
+    name: 额外工作区权限 · ${{ matrix.os }}
+    if: (github.event_name == 'workflow_dispatch' && inputs.compat_only != true) || startsWith(github.event.release.tag_name, 'addons-v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: link
+      - run: npm ci
+        working-directory: ds-bot
+      - run: npm run harness
+        working-directory: ds-bot
+      - name: 验证目录授权、撤销、隔离与旧审批兼容
+        working-directory: ds-bot
+        run: node --import ./test/harness-resolve.mjs --test --test-timeout=60000 --test-force-exit test/extra-writable-folders.test.js test/work-dir.test.js test/approval-always.test.js test/install.test.js
+
   release:
     name: 仅上传 GitHub Releases
     if: github.event_name == 'release'
-    needs: [baseline, addons, dsh-compat]
+    needs: [baseline, addons, dsh-compat, workspace-permissions]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -113,6 +113,27 @@ test('提交后回执未知仍可查询，重复发送不再次入队', async t 
   await assert.rejects(f.call('extra-attachment-discard', { requestId: 'batch' }), { code: 'bot/refused' })
   assert.equal(f.sent.length, 1)
 })
+test('附件只有通过宿主落盘确认才报告成功，确认失败不自动重发', async t => {
+  for (const outcome of ['confirmed', 'unconfirmed', 'error']) {
+    const f = bench(t)
+    await f.open(); await f.chunk()
+    let confirmations = 0
+    f.rt.extraConfirmSend = async (_delivered, ref) => {
+      confirmations += 1
+      assert.equal(ref, 'current')
+      if (outcome === 'error') throw new Error('flush failed')
+      return outcome === 'confirmed'
+    }
+    const result = await f.call('extra-attachment-send', { requestId: 'batch', text: '' })
+    assert.equal(result.status, outcome === 'confirmed' ? 'sent' : 'unknown')
+    assert.equal(confirmations, 1)
+    assert.equal(f.sent.length, 1)
+    assert.equal((await f.call('extra-attachment-send', { requestId: 'batch', text: '' })).status, result.status)
+    assert.equal(confirmations, 1)
+    assert.equal(f.sent.length, 1)
+  }
+})
+
 test('非法文件和分片、未完成上传及超预算在提交前拒绝，空文件可发送', async t => {
   const f = bench(t)
   const file = { name: 'a.txt', size: 3, kind: 'file', mime: 'text/plain' }

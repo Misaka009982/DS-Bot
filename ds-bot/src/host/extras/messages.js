@@ -80,7 +80,7 @@ export function install(rt) {
   }
   rt.extraProjectMessages = (items, events, sessionId, options) => projectMessages(items, events, sessionId, {
     ...options, hiddenTurns: rt.state.exchangeTurns?.[sessionId] ?? [], name: rt.botOf(rt.selfOf(sessionId))?.name,
-    mask: rt.redactSecrets, exchange: (source, id) => exchangeSource(rt, source, id),
+    mask: rt.groupVaultMask?.(sessionId) ?? rt.redactSecrets, exchange: (source, id) => exchangeSource(rt, source, id),
   })
   rt.extraMessages = async (body, signal, options) => {
     await rt.loadSecrets()

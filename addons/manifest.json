@@ -2,13 +2,13 @@
   "schema": 1,
   "upstream": {
     "repository": "Fei-Craft/DS-Bot",
-    "version": "0.4.6",
-    "tag": "v0.4.6",
-    "commit": "5af851bb634f97f6db3c12bc08d0bd68204ec292"
+    "version": "0.4.7",
+    "tag": "v0.4.7",
+    "commit": "75ad7f7bd45573c1ed2c9b58dcd41f790c9eb104"
   },
-  "addonVersion": "1.6.1",
-  "packageVersion": "0.4.6-addons.2",
-  "releaseTag": "addons-v0.4.6-1.6.1",
+  "addonVersion": "1.7.0",
+  "packageVersion": "0.4.7-addons.1",
+  "releaseTag": "addons-v0.4.7-1.7.0",
   "packageName": "ds-bot",
   "nodeVersion": "24",
   "generated": ["ds-bot/client.js", "ds-bot/link.js", "ds-bot/office.js"],
@@ -16,11 +16,10 @@
   "hooks": [
     { "path": "ds-bot/index.js", "anchor": "import * as extras from './src/host/extras/index.js'" },
     { "path": "ds-bot/src/host/turns.js", "anchor": "rt.extraGoalTurnEnded?.(id,", "anchors": ["const goalPause = rt.extraPauseGoal?.(botId)", "void rt.extraPauseGoal?.(botId)", "const unblockBot = (botId, id, session, turn, event, watched, started) => {"] },
-    { "path": "ds-bot/src/host/channel.js", "anchor": "rt.extraEndpoint(endpoint, body, signal, caller)", "anchors": ["extras: rt.extraBotView(bot)", "const prepared = prepareContent === undefined ? undefined : await prepareContent(sessionId)", "const memoryModel = await resolveMemoryModel(rt, body.memoryModel)"] },
+    { "path": "ds-bot/src/host/channel.js", "anchor": "rt.extraEndpoint(endpoint, body, signal, caller)", "anchors": ["extras: rt.extraBotView(bot)", "const prepared = prepareContent === undefined ? undefined : await prepareContent(sessionId)", "const memoryModel = await resolveMemoryModel(rt, body.memoryModel)", "rt.extraConfirmSend = async (delivered, ref) => {"] },
     { "path": "ds-bot/src/host/memory.js", "anchor": "const selection = await resolveMemoryModel(rt, state.prefs.memoryModel)" },
     { "path": "ds-bot/src/host/session-pool.js", "anchor": "&& typeof agents.turnBoundaryOf === 'function'" },
     { "path": "ds-bot/src/host/extra-folders.js", "anchor": "import { installWritableFolders } from './extras/writable-folders.js'", "anchors": ["await writableFolders.sync(exec.agent?.session)", "const native = writableFolders.available()"] },
-    { "path": "ds-bot/src/host/api/runs.js", "anchor": "if (sessionId !== undefined && rt.live.get(sessionId)?.turn !== undefined) return false" },
     { "path": "ds-bot/src/host/phone.js", "anchor": "rt.extraPairedDevices =", "anchors": ["serverName: readPhoneServerName(data.serverName)", "resources: () => rt.extraResourceAccess?.(deviceOf())", "attachmentOwner: deviceOf", "learningApproval: () => rt.extraLearningApprovalAllowed?.(deviceOf()) === true", "const resources = rt.extraResourcePermissions?.(entry)"] },
     { "path": "ds-bot/src/host/remote.js", "anchor": "rt.extraRemoteAccessError?." },
     { "path": "ds-bot/src/host/parts.js", "anchor": "rt.extraStepsItems(events", "anchors": ["if (job.fresh) return rt.extraMoveToFreshPart", "rt.extraStartFreshPart =", "rt.extraGoalRejectStep?.(payload)"] },

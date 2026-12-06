@@ -72,6 +72,7 @@ export async function logPage(rt, scope, beforeSeq, signal) {
   if (reading.aborted) throw failure('bot/refused', 'The request was canceled')
   const records = Array.isArray(page?.records) ? page.records : []
   const raw = records.slice(-PAGE_EVENTS).map(record => record.event).filter(Boolean)
+    .map(event => rt.projectGroupSessionEvent?.(scope.id, event) ?? event)
   const events = raw.filter(event => !Number.isInteger(event.seq) || event.seq >= scope.minSeq)
   const first = raw[0]?.seq
   const hasMore = Number.isSafeInteger(first) && first > scope.minSeq && (page.hasMore === true || records.length > PAGE_EVENTS)

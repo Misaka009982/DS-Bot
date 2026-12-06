@@ -128,6 +128,21 @@ test('逐级验证真实父子边、当前或历史归属，以及后台任务�
   await assert.rejects(f.call(list, taskRange), { code: 'bot/unavailable' })
 })
 
+test('群内嵌套委派按已验证的根会话遮盖标签、正文与结算输出', async () => {
+  const f = setup()
+  const target = { scope: { kind: 'room', roomId: 'room' }, rootSessionId: 'room-member' }
+  const mask = value => value.replaceAll('PRIVATE_GROUP_LABEL', '[secret]')
+  f.rt.groupVaultMask = id => id === target.rootSessionId ? mask : undefined
+  f.log('room-member', [catalog('child', 'PRIVATE_GROUP_LABEL')])
+  f.log('child', [catalog('nested', 'PRIVATE_GROUP_LABEL'), settled('nested', 'completed.', 'PRIVATE_GROUP_LABEL')], { parent: 'room-member' })
+  f.log('nested', [turn(1), reply(1, 'PRIVATE_GROUP_LABEL'), turn(1, 'completed')], { parent: 'child' })
+  const listed = await f.call(list, { ...target, childPath: ['child'] })
+  const detail = await f.call(read, { ...target, childPath: ['child', 'nested'] })
+  assert.equal(listed.items[0].label, '[secret]')
+  assert.equal(JSON.stringify(detail).includes('PRIVATE_GROUP_LABEL'), false)
+  assert.match(JSON.stringify(detail), /\[secret\]/)
+})
+
 test('过程游标固定子会话与切面；排除继承、思维链、内部字段和非文本块', async () => {
   const f = setup()
   f.log('root', [catalog('a'), catalog('b')])

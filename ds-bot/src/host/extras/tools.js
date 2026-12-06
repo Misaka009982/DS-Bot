@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
+import { VAULT_SHELL_TOOL } from '../constants.js'
 import { displayText, redactText } from '../../shared/extras/redact.js'
 import { toolPresentation } from '../../shared/extras/tool-display.js'
 import { hiddenTurn, logPage, ownedSession, SCAN_PAGES, turnAt } from './log-page.js'
 
-const SKIP = new Set(['ask_user', 'request_secret', 'group_relay'])
+const SKIP = new Set(['ask_user', 'request_secret', 'group_relay', VAULT_SHELL_TOOL])
 const CHUNK_SIZE = 32 * 1024
 const failure = (code, message) => Object.assign(new Error(message), { code })
 const callOf = event => {
@@ -101,17 +102,18 @@ function outputOf(message) {
 }
 
 export function install(rt) {
-  const mask = text => redactText(text, rt.redactSecrets)
+  const mask = (text, sessionId) => redactText(text, rt.groupVaultMask?.(sessionId) ?? rt.redactSecrets)
   const summarize = tool => {
     const { description, filePath, ...value } = tool
     const describe = typeof rt.redactSecrets === 'function' && rt.secretStoreStatus?.()?.locked === false
-    return { ...value, name: mask(tool.name), label: tool.label == null ? null : mask(tool.label),
-      ...(describe && description ? { description: mask(description).replace(/\s+/g, ' ').slice(0, 320) } : {}),
-      ...(describe && filePath ? { filePath: mask(filePath).slice(0, 1024) } : {}) }
+    return { ...value, name: mask(tool.name, tool.sessionId), label: tool.label == null ? null : mask(tool.label, tool.sessionId),
+      ...(describe && description ? { description: mask(description, tool.sessionId).replace(/\s+/g, ' ').slice(0, 320) } : {}),
+      ...(describe && filePath ? { filePath: mask(filePath, tool.sessionId).slice(0, 1024) } : {}) }
   }
   rt.extraStepsItems = (events, sessionId, options = {}) => {
     const hidden = options.includeHidden === true ? [] : rt.state.exchangeTurns?.[sessionId] ?? []
-    const tools = toolsFromEvents(events, sessionId, { ...options, hidden })
+    const projected = events.map(event => rt.projectGroupSessionEvent?.(sessionId, event) ?? event)
+    const tools = toolsFromEvents(projected, sessionId, { ...options, hidden })
     const byTurn = new Map()
     for (const tool of tools) {
       if (!Number.isInteger(tool.turn)) continue
@@ -141,7 +143,7 @@ export function install(rt) {
       const found = await findCall(rt, scope, body, signal)
       const value = body.field === 'arguments' ? found.call.args : outputOf(found.result)
       if (value === undefined) return { available: false, status: statusOf(found.result), reason: body.field === 'output' ? '日志尚未提供此工具的输出；这不代表工具成功' : '日志未提供此工具的参数' }
-      const text = displayText(value, rt.redactSecrets)
+      const text = displayText(value, rt.groupVaultMask?.(scope.id) ?? rt.redactSecrets)
       const digest = createHash('sha256').update(text).digest('hex')
       if (body.digest !== undefined && body.digest !== digest) throw failure('bot/stale', 'The tool detail changed. Read the first page again.')
       const offset = body.offset ?? 0
@@ -149,7 +151,7 @@ export function install(rt) {
       if (offset > 0 && body.digest === undefined) throw failure('bot/invalid', 'The detail cursor needs its digest')
       let end = Math.min(text.length, offset + CHUNK_SIZE)
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1
-      return { available: true, sessionId: scope.id, callId: body.callId, name: mask(found.call.name), status: statusOf(found.result), field: body.field,
+      return { available: true, sessionId: scope.id, callId: body.callId, name: mask(found.call.name, scope.id), status: statusOf(found.result), field: body.field,
         text: text.slice(offset, end), offset, totalChars: text.length, digest, nextOffset: end < text.length ? end : null, redacted: true }
     } finally { reading -= 1 }
   }
