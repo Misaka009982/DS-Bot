@@ -30,6 +30,7 @@
 | --- | --- |
 | `ds-bot/src/host/extras/settings.js` | 归档默认和 Bot 继承校验；消息方式旧字段只从投影剔除，不参与运行 |
 | `ds-bot/src/host/extras/memory-model.js` | 独立记忆模型与思考档位校验，模型和档位作为一项配置保存；调用前重验，显式选择失败不回退 |
+| `ds-bot/src/host/extras/writable-folders.js` | 通过公开 `registerWritableRoot` 为当前模型 Bot 的 Session 登记额外目录；每步及工具执行前重验，保存撤权、释放、接管和卸载时清理；缺接口保留旧路径，不扩大部署级权限 |
 | `ds-bot/src/host/extras/write-settings.js`、`access.js` | 串行设置保存、失败回退与设备消息授权 |
 | `ds-bot/src/host/extras/new-session.js`、`ds-bot/src/client/extras/new-session.js` | Manage 中确认新建干净私聊；保留 Bot 设置／记忆和旧历史，复用原切段交接及恢复 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
@@ -48,7 +49,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件；测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 39 个固定接入文件；第 39 个是尚未发布的额外目录权限修复。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -59,6 +60,7 @@
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护 |
 | `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
 | `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
+| `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
 | `host/api/runs.js` | 群聊 API 结算额外检查当前编排 Session 的活动轮次，避免界面刷新或工具回执提前完成空结果；保留成员、批次和协调账本检查，不改变消息投递 |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
 | `host/remote.js` | Gateway 不得冒充已配对设备，不得修改电脑授权 |

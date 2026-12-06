@@ -1,14 +1,11 @@
-// Extra folders: a Bot, or every member of a group, works in more folders than the one
-// its Session was made in. DSH fences workspace-write to that one folder and names extra
-// writable folders only for the whole deployment, so when a file tool asks to escalate a
-// change that lands in the Session's folder or one of its extra folders, DS Bot answers
-// the approval itself. The paths of a shell command cannot be read reliably, so a shell
-// command still asks the user.
+// 额外目录优先使用 DSH 的会话级可写目录接口；旧宿主保留文件工具审批兼容路径。
+// Shell 的写入边界交给宿主沙箱执行，不通过解析命令或自动同意全权限升级来放行。
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 import { within } from './folders.js'
 import { unquote } from './text.js'
 import { fileTargetsOf as targetsOf, patchParserAvailable } from './native-targets.js'
+import { installWritableFolders } from './extras/writable-folders.js'
 
 export const MAX_EXTRA_DIRS = 8
 
@@ -59,10 +56,13 @@ export function install(rt) {
     }
   }
 
+  const writableFolders = installWritableFolders(rt, extraDirsOfSession, onLocalAgent)
+
   // The file tool calls that ask for an escalation, while they run, by Session and call.
   const escalating = new Map()
   const callKey = (sessionId, callId) => `${sessionId}\n${callId}`
   ctx.on('tools/execute', async (exec, next) => {
+    await writableFolders.sync(exec.agent?.session)
     const sessionId = exec.agent?.session?.id ?? exec.agent?.id
     if (exec.arguments?.sandbox_permissions === undefined || exec.callId === undefined || sessionId === undefined) return next()
     const targets = targetsOf(exec.name, exec.arguments)
@@ -123,12 +123,16 @@ export function install(rt) {
       ].join('\n')
     }
     const fileTools = patchParserAvailable ? 'write, edit or apply_patch' : 'write or edit'
+    const native = writableFolders.available()
+    const note = native
+      ? '使用完整路径。在 workspace-write 模式下，已授权且仍有效的额外目录会登记为当前会话的可写目录；Linux／macOS 的文件工具与新启动的 Shell 命令可正常写入，Windows 仅文件工具支持这类额外授权。先正常调用工具，不要仅因路径在额外目录就申请 danger-full-access；实际越界或其他权限限制仍按工具提示处理。目录变化不改变已启动的终端或后台进程的权限，需要重新创建进程。working_directory 可以进入这些目录。'
+      : `Use full paths for files there. When the sandbox denies a ${fileTools} there, retry that exact call once with sandbox_permissions "danger-full-access" and a justification: DS Bot approves it for these folders without asking the user. A shell command that changes files there asks the user, so change those files with the file tools. working_directory can take this conversation into one of these folders.`
     return [
       '## Your extra folders',
       `Besides your working folder, you also work in ${extras.length === 1 ? 'this folder' : 'these folders'}:`,
       ...extras.map(dir => `- ${dir}`),
-      `Use full paths for files there. When the sandbox denies a ${fileTools} there, retry that exact call once with sandbox_permissions "danger-full-access" and a justification: DS Bot approves it for these folders without asking the user. A shell command that changes files there asks the user, so change those files with the file tools. working_directory can take this conversation into one of these folders.`,
-      ...(patchParserAvailable ? [] : ['This DSH version has no public patch parser, so apply_patch escalations still ask the user.']),
+      note,
+      ...(native || patchParserAvailable ? [] : ['This DSH version has no public patch parser, so apply_patch escalations still ask the user.']),
     ].join('\n')
   }
 

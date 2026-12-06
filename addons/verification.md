@@ -1,5 +1,17 @@
 # 增补验证清单
 
+## 额外工作区的会话级 Shell 权限（未发布）
+
+用户确认 DSH 宿主运行在 Linux／WSL／Linux 容器，主要问题是额外目录中的 Shell 操作反复申请提权。已固定并对照上游 v0.4.7（`75ad7f7bd`）：`extra-folders.js`、`permissions.js` 及额外目录设计相对 v0.4.6 未变，仍只有文件工具审批兼容逻辑。上游共改动 450 个文件，与原 38 个增补接入文件交叉 24 个；当前仅拉取对照，完整迁移未合并。
+
+核对已发布的 DSH `0.2.2-rc.5` 的公开类型、源码与 `lib/index.js`，`sandboxPolicy.registerWritableRoot(session, directory)` 可为精确 Session 注册额外可写目录，返回可独立撤销的 disposer。Linux 的 bwrap／Landlock 及 macOS 的 Seatbelt 使用该目录列表；Windows 原生进程仍不支持，文件工具支持。`0.2.1-rc.2` 无此方法，因此按能力检测保留旧审批行为，不修改 DSH 安装文件、部署级沙箱配置或用户数据。
+
+新增 `extras/writable-folders.js`，从既有 `extra-folders.js` 接入：每步和工具执行前重验当前模型 Bot、群归属、`workspace-write` 模式及目录；保护数据根／隐私目录，拒绝缺失、相对路径及被替换为链接的目录。保存撤权、状态接管、Agent 释放和插件卸载清理自己的注册，异步检查结束后重验权限；不撤销其他调用方注册，不自动批准 Shell 的 `danger-full-access`。已启动进程和已解析操作保留原策略快照，这是公开接口的限制；撤权只作用于后续操作。
+
+`extra-writable-folders.test.js` 使用真实 SandboxPolicy 和 Session 定义回归，涵盖普通 Shell 的策略传递、其他 Bot／无会话隔离、只读、本地 CLI、群目录覆盖、释放／换段／子会话、失效和受保护路径、异步撤权、外部接管、卸载和注册失败。另定义 Linux 真实 SandboxBash／Subprocess／SandboxLocal 回归：授权目录可写，目录外、其他 Bot 和撤权后仍拒绝写入；反向用例放在 `/tmp` 之外，避免命中宿主允许的临时目录。更新 `install.test.js` 的新增监听器清单，不降低原断言。
+
+本机静态检查通过：4 个 JS 语法、8 个变更文本的严格 UTF-8、12 个相对导入、39 个接入文件的 84 个唯一锚点及 `git diff --check`。共新增 14 项回归定义，未运行测试、构建或安装，尚无本次运行通过的证据。没有独立审查代理，复核范围为本会话的权限、生命周期、错误传播和旧宿主路径；复用／质量／效率检查保持本次范围，没有无关重构。现有 1.6.1 Release 与旧 CI 不能替代本次验证。发布前需要对修复提交执行上述专项、原工作目录／审批／安装回归与完整矩阵，并在真实 Linux DSH 确认普通命令不再仅因额外目录写入而申请提权。
+
 ## 旧 DSH 会话恢复兼容（1.6.1）
 
 固定上游仍为 v0.4.6／`5af851bb634f97f6db3c12bc08d0bd68204ec292`；增补 `1.6.1`、包 `0.4.6-addons.2`、发布 tag `addons-v0.4.6-1.6.1`。
