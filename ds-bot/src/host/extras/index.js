@@ -150,4 +150,9 @@ export function install(rt) {
     if (fullMessages && caller !== undefined && caller.fullMessages?.() !== true) throw failure('bot/refused', 'The full-message authorization was revoked')
     return value
   }
+  // 统一登记后，远程分类审计和只读门禁覆盖每个增补端点。
+  rt.registerChannelRoutes?.('extras', Object.fromEntries([...EXTRA_ENDPOINTS].map(endpoint => [endpoint, {
+    readOnly: READS.has(endpoint),
+    handler: ({ body, signal, caller }) => rt.extraEndpoint(endpoint, body, signal, caller),
+  }])))
 }

@@ -122,10 +122,11 @@ export function install(rt) {
         paused.delete(target.id)
         void rt.extraPauseGoal?.(target.id, '主 Bot 已暂停当前私聊，请核对后手动恢复目标。')
         const live = rt.live.get(sessionId)
-        if (agent.status !== 'idle' || live?.turn !== undefined || live?.pending !== undefined || before.length > 0) {
-          // 检查队列后在同一同步链调用 cancel，不在其间让另一条输入先进入队列。
+        if (agent.status !== 'idle' || live?.turn !== undefined || live?.pending !== undefined || before.length > 0 || rt.effortReplayTurn?.(sessionId) !== undefined) {
+          // 重放先接管自己的移除通知与落盘回执，再在同一同步链取消其余输入。
+          const replay = rt.cancelEffortReplay?.(sessionId)
           const ending = agent.cancel({ kind: 'hook', reason: 'ds-bot/paused-by-main' })
-          await waitForIdle(Promise.resolve(ending).then(() => agent.whenIdle()), signal)
+          await waitForIdle(Promise.all([ending, replay]).then(() => agent.whenIdle()), signal)
           current()
         }
         if (agent.status !== 'idle' || rt.live.get(sessionId)?.turn !== undefined) throw failure('bot/busy', '宿主尚未确认当前轮次停止，不能返回暂停成功。')

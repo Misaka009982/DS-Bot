@@ -2,13 +2,13 @@
   "schema": 1,
   "upstream": {
     "repository": "Fei-Craft/DS-Bot",
-    "version": "0.4.7",
-    "tag": "v0.4.7",
-    "commit": "75ad7f7bd45573c1ed2c9b58dcd41f790c9eb104"
+    "version": "0.4.9",
+    "tag": "v0.4.9",
+    "commit": "26ea17e6f12b216b5e9c3ddc1e78042bd3cc3a70"
   },
-  "addonVersion": "1.7.0",
-  "packageVersion": "0.4.7-addons.1",
-  "releaseTag": "addons-v0.4.7-1.7.0",
+  "addonVersion": "1.9.0",
+  "packageVersion": "0.4.9-addons.1",
+  "releaseTag": "addons-v0.4.9-1.9.0",
   "packageName": "ds-bot",
   "nodeVersion": "24",
   "generated": ["ds-bot/client.js", "ds-bot/link.js", "ds-bot/office.js"],
@@ -16,7 +16,7 @@
   "hooks": [
     { "path": "ds-bot/index.js", "anchor": "import * as extras from './src/host/extras/index.js'" },
     { "path": "ds-bot/src/host/turns.js", "anchor": "rt.extraGoalTurnEnded?.(id,", "anchors": ["const goalPause = rt.extraPauseGoal?.(botId)", "void rt.extraPauseGoal?.(botId)", "const unblockBot = (botId, id, session, turn, event, watched, started) => {"] },
-    { "path": "ds-bot/src/host/channel.js", "anchor": "rt.extraEndpoint(endpoint, body, signal, caller)", "anchors": ["extras: rt.extraBotView(bot)", "const prepared = prepareContent === undefined ? undefined : await prepareContent(sessionId)", "const memoryModel = await resolveMemoryModel(rt, body.memoryModel)", "rt.extraConfirmSend = async (delivered, ref) => {"] },
+    { "path": "ds-bot/src/host/channel.js", "anchor": "extras: rt.extraView?.() ?? null", "anchors": ["extras: rt.extraBotView(bot)", "const prepared = prepareContent === undefined ? undefined : await prepareContent(sessionId)", "const memoryModel = await resolveMemoryModel(rt, body.memoryModel)", "rt.extraConfirmSend = async (delivered, ref) => {"] },
     { "path": "ds-bot/src/host/memory.js", "anchor": "const selection = await resolveMemoryModel(rt, state.prefs.memoryModel)" },
     { "path": "ds-bot/src/host/session-pool.js", "anchor": "&& typeof agents.turnBoundaryOf === 'function'" },
     { "path": "ds-bot/src/host/extra-folders.js", "anchor": "import { installWritableFolders } from './extras/writable-folders.js'", "anchors": ["await writableFolders.sync(exec.agent?.session)", "const native = writableFolders.available()"] },

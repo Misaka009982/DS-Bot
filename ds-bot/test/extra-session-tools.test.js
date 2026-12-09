@@ -102,6 +102,28 @@ test('暂停等待宿主确认结束，不因 cancel 已被调用就提前返回
   agent.status = 'idle'; host.rt.live.delete('b'); idle.resolve()
   assert.equal((await request).paused, true)
 })
+test('主 Bot 暂停等待思考档位重放的取消落盘，失败不能发新建回执', async t => {
+  const host = start(t)
+  const replay = gate()
+  host.rt.live.set('b', { turn: 7 })
+  host.rt.cancelEffortReplay = id => {
+    assert.equal(id, 'b')
+    assert.equal(host.canceled.length, 0, '先取得重放落盘回执，不能让通用取消抢先移除其输入')
+    return replay.promise
+  }
+  let done = false
+  const request = host.pause().then(value => { done = true; return value })
+  await settle()
+  assert.equal(done, false)
+  replay.resolve(true)
+  assert.equal((await request).new_session_ready, true)
+
+  host.rt.live.set('b', { turn: 8 })
+  host.rt.cancelEffortReplay = async () => { throw Object.assign(new Error('flush failed'), { code: 'EIO' }) }
+  await assert.rejects(host.pause(), { code: 'EIO' })
+  assert.deepEqual(host.freshCalls, [])
+})
+
 test('普通 Bot、无归属调用、自己、其他主 Bot 与私有 Bot 均不能操控', async t => {
   const host = start(t)
   for (const id of ['b', 'outside']) await assert.rejects(host.pause({}, id), error => error.code === 'bot/refused')

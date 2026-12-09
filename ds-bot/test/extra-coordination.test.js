@@ -31,6 +31,14 @@ test('真实协作数据库的未结算等待同时保护新建会话与旧段�
   assert.equal(archiveBlocked(rt, 's'), false)
 })
 
+test('未完成的思考档位重放保护干净新建，重放结束后恢复可用', t => {
+  const { rt, agent } = setup(t)
+  rt.effortReplayTurn = () => 4
+  assert.throws(() => checkIdle(rt, agent), { code: 'bot/busy' })
+  rt.effortReplayTurn = () => undefined
+  assert.doesNotThrow(() => checkIdle(rt, agent))
+})
+
 test('数据库未读工作不能被自动续跑越过，群会话的等待不阻塞独立私聊', t => {
   const { db, work, rt } = setup(t)
   const { work: group } = db.createWork({ botId: 'b', kind: 'room_work', roomId: 'r', sessionId: 'group', status: 'idle' })

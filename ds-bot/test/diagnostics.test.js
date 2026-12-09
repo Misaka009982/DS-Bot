@@ -830,6 +830,8 @@ test('当前轮开始后产生的新认证故障、旧回放和后台成功不�
   const { rt, emit } = turnsHost()
   rt.selfOf = id => ['b', 'b-group', 'b-task'].includes(id) ? 'b' : id
   rt.groupOwners.set('b-group', { botId: 'b', roomId: 'r' })
+  const room = { id: 'r', members: ['b'], sessions: { b: 'b-group' } }
+  rt.roomOf = id => id === room.id ? room : undefined
   rt.taskOwners.set('b-task', { botId: 'b', taskId: 'task' })
   const legacy = rt.bots.b.blocked = { code: 'AUTH', at: 1 }
   emit('b-task', 'turn/start', { turn: 1 })
@@ -847,6 +849,9 @@ test('当前轮开始后产生的新认证故障、旧回放和后台成功不�
   assert.equal(rt.bots.b.blocked, newer, '迟到的旧轮结算不能借当前轮清理')
   emit('b', 'turn/start', { turn: 4 })
   emit('b', 'turn/end', { turn: 4, reason: { kind: 'completed' } })
+  assert.equal(rt.bots.b.blocked, newer, '私聊成功不能清除群会话故障')
+  emit('b-group', 'turn/start', { turn: 2 })
+  emit('b-group', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
   assert.equal(rt.bots.b.blocked, undefined)
 })
 

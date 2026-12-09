@@ -1,6 +1,10 @@
 # DS-Bot 正式版增补
 
-本分支以 DS-Bot **0.4.7** 的固定提交 `75ad7f7bd45573c1ed2c9b58dcd41f790c9eb104` 为基线。增补版本 `1.7.0`，npm 安装包版本 `0.4.7-addons.1`。不跟随 `dev` 或滚动 `main`，不修改 DSH。
+本分支以 DS-Bot **0.4.9** 的固定提交 `26ea17e6f12b216b5e9c3ddc1e78042bd3cc3a70` 为基线。增补版本 `1.9.0`，npm 安装包版本 `0.4.9-addons.1`。不跟随 `dev` 或滚动 `main`，不修改 DSH。
+
+**1.9.0 发布范围：** 同步 v0.4.8／v0.4.9 的重启恢复、思考档位失败重放、群聊历史连续分页、远程账号与 Tailscale／SSH 传输，以及统一路由和架构检查。保留额外工作区 Shell 授权、独立记忆模型、Queue／Steer 和逐设备权限；暂停等待自动重放取消落盘，新建会话拒绝尚未结束的重放，私聊成功不清除群里的认证故障。增补端点登记到统一路由表，完整历史随上游逐页读取；直连配对改名不创建浏览器入口。
+
+**宿主版本：** v0.4.9 的 `dsh-llm`、`dsh-tools`、`dsh-typert-protocol` 最低 peer 版本为 `0.2.2-rc.5`，完整验证也固定在该 SDK。旧 DSH 会话恢复能力门控继续保留，但旧 SDK 的恢复专项不代表可以在旧宿主上安装或运行全部 v0.4.9 功能。升级前先更新 DSH，安装后完整退出并重启宿主。
 
 **1.7.0 发布范围：** 同步 v0.4.7 的消息持久化确认、群聊 API 结算、私密信息匿名投影、新 Bot 默认预设及手动新分段入口。保留 Queue／Steer、独立记忆模型、旧 DSH 恢复兼容和设备授权；增补的完整消息、工具详情、修改记录与嵌套委派同步使用上游群聊脱敏。
 
@@ -144,11 +148,11 @@ Bot 身份、长期记忆、角色指令、模型、权限、工作目录及增�
 
 无需 npm 账号、npm Token 或 `npm publish`。`release-addons.yml` 使用已有依赖与 `npm pack` 生成：
 
-- `ds-bot-0.4.7-addons.1.tgz`
+- `ds-bot-0.4.9-addons.1.tgz`
 - `SHA256SUMS-addons.txt`
 - `BUILD-INFO-addons.json`：记录上游提交、增补版本、源码提交和 SHA256。
 
-发布 tag 必须是 `addons-v0.4.7-1.7.0`，并与 `manifest.json` 一致。原版基线、增补版、真实 DSH 跨版本会话恢复和额外工作区权限专项分别验证；全部成功后才上传 Releases。上游 `release.yml` 在派生仓库跳过，避免触发 npm Trusted Publishing。手动运行增补 workflow 只生成 Actions Artifact，不自动创建 Release。
+发布 tag 必须是 `addons-v0.4.9-1.9.0`，并与 `manifest.json` 一致。原版基线、增补版、真实 DSH 跨版本会话恢复和额外工作区权限专项分别验证；全部成功后才上传 Releases。上游 `release.yml` 在派生仓库跳过，避免触发 npm Trusted Publishing。手动运行增补 workflow 只生成 Actions Artifact，不自动创建 Release。
 
 `.tgz` 是 **DSH 插件包**，不是 Windows 安装程序、手机 APK 或完全离线依赖包。手机界面源码位于 `mobile/src/extras/`，需要重新构建手机应用／网页版才能看到新入口；本流程不替换安卓签名或冒充上游 APK。安装 `.tgz` 时 DSH／npm 仍可能从公开 npm registry 取得它已有的依赖，这与注册 npm 发布账号无关。
 

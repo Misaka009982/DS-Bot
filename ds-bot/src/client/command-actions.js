@@ -4,7 +4,8 @@
 // `agent-commands.js` stops their execution there. This module only adds rows:
 //
 //   - Scheduled task (`/scheduled-task`) opens this chat's scheduled tasks.
-//   - Start a new part (`/new-part`) opens a clean conversation part in a Bot's own chat;
+//   - Start a new part (`/new-part`) opens a clean conversation part in a Bot's own chat,
+//     or for idle Bots in a group chat (supports `/new-part @Bot` to target specific members);
 //     earlier messages remain searchable in history.
 //   - In a group chat, a bare `/goal` opens DS Bot's group goal instead of DSH's goal
 //     command. 支持增补的 Bot 私聊则打开自己的目标设置面板。
@@ -15,6 +16,7 @@
 import { quietly } from './diagnostics.js'
 import { ClockIcon, RefreshIcon } from './icons.js'
 import { hostText, t } from './i18n.js'
+import { NEW_PART_ALIASES } from './new-part-syntax.js'
 import { currentPart } from './text.js'
 
 // The contribution name; DSH rejects a contribution whose name collides with a host
@@ -24,15 +26,20 @@ export const NEW_PART = 'new-part'
 
 export function commandEntries({ roster, actions }) {
   const botEntry = sessionId => roster.getSnapshot().byId?.[sessionId]
+  const roomEntry = sessionId => roster.getSnapshot().roomsById?.[sessionId]
   const entry = (sessionId) => {
     const snapshot = roster.getSnapshot()
     return snapshot.byId?.[sessionId] ?? snapshot.roomsById?.[sessionId]
   }
-  const isRoom = sessionId => roster.getSnapshot().roomsById?.[sessionId] !== undefined
+  const isRoom = sessionId => roomEntry(sessionId) !== undefined
   const isBotSurface = sessionId => entry(sessionId) !== undefined
   const privateGoal = sessionId => roster.getSnapshot().extras?.privateGoal?.schema === 1 && roster.getSnapshot().byId?.[sessionId] !== undefined
   const canStartNewPart = (sessionId) => {
-    if (typeof actions?.newPart !== 'function' || isRoom(sessionId)) return false
+    const room = roomEntry(sessionId)
+    if (room !== undefined) {
+      return typeof actions?.groupNewPart === 'function' && currentPart(room) === sessionId
+    }
+    if (typeof actions?.newPart !== 'function') return false
     const bot = botEntry(sessionId)
     return bot !== undefined && currentPart(bot) === sessionId
   }
@@ -47,22 +54,29 @@ export function commandEntries({ roster, actions }) {
         kind: 'action',
         run(session) {
           const target = entry(session?.sessionId)
-          if (target !== undefined) actions.openSettings('schedules', `${isRoom(session.sessionId) ? 'room' : 'bot'}:${target.id}`)
+          if (target !== undefined) return actions.openSettings('schedules', `${isRoom(session.sessionId) ? 'room' : 'bot'}:${target.id}`)
+          return undefined
         },
       },
     }, {
       name: NEW_PART,
       label: () => t('Start a new part'),
       description: () => t('Start a clean conversation part; earlier messages stay searchable'),
-      aliases: ['换段', '新的一段', '换到新的一段'],
+      aliases: [...NEW_PART_ALIASES],
       icon: RefreshIcon,
       available: session => canStartNewPart(session?.sessionId),
       ui: {
         kind: 'action',
         run(session) {
-          const target = botEntry(session?.sessionId)
-          if (target === undefined || !canStartNewPart(session?.sessionId)) return undefined
-          return actions.newPart(target.id, session.sessionId, { manual: true, clean: true })
+          const sessionId = session?.sessionId
+          if (!canStartNewPart(sessionId)) return undefined
+          const room = roomEntry(sessionId)
+          if (room !== undefined) {
+            return import('./new-part-model.js').then(({ runGroupNewPart }) => runGroupNewPart({ room, actions }))
+          }
+          const target = botEntry(sessionId)
+          if (target === undefined) return undefined
+          return actions.newPart(target.id, sessionId, { manual: true, clean: true })
         },
       },
     }],
@@ -73,8 +87,9 @@ export function commandEntries({ roster, actions }) {
         kind: 'action',
         run(session) {
           const room = roster.getSnapshot().roomsById?.[session?.sessionId]
-          if (room !== undefined) actions.composeGoal(room.id)
-          else if (privateGoal(session?.sessionId)) actions.openSettings('bots', entry(session.sessionId).id)
+          if (room !== undefined) return actions.composeGoal(room.id)
+          if (privateGoal(session?.sessionId)) return actions.openSettings('bots', entry(session.sessionId).id)
+          return undefined
         },
       },
     }],
@@ -110,8 +125,13 @@ export function installCommandActions(ctx, { roster, actions }) {
           },
         }
       }
+      // `/new-part` is owned in DSH plugin mode by `newPartSource` on `inputTriggers` so bare
+      // Enter, menu picks, aliases, and `/new-part @Bot` share one awaitable CommandClaim path
+      // that refuses attachments and preserves the draft when Bots are busy.
       const disposers = [
-        ...entries.contributions.map(contribution => scope.commandUi.register(wrap(contribution))),
+        ...entries.contributions
+          .filter(contribution => contribution.name !== NEW_PART)
+          .map(contribution => scope.commandUi.register(wrap(contribution))),
         ...entries.decorations.map(decoration => scope.commandUi.decorate(wrap(decoration))),
       ]
       return () => {

@@ -644,6 +644,7 @@ test('SettingsPalette failure in SettingsDialog is caught locally without unmoun
               export const BotSettingsForm = ok('bot-settings')
               export const BrowserPage = ok('browser')
               export const CapabilitiesPage = ok('capabilities')
+              export const CloudAccountPage = ok('cloud-account')
               export const ComputerPage = ok('computer')
               export const ConnectorsPage = ok('connectors')
               export const CreateBot = ok('create-bot')

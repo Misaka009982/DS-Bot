@@ -24,5 +24,5 @@ export function renamePhonePairing(pairing, name) {
     return url.href
   }
   // 只更新显示元数据，不另开配对窗口或延长已发出的配对码有效期。
-  return { ...pairing, uri: rename(pairing.uri), browserUri: rename(pairing.browserUri) }
+  return { ...pairing, uri: rename(pairing.uri), ...(pairing.browserUri === undefined ? {} : { browserUri: rename(pairing.browserUri) }) }
 }

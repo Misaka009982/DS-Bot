@@ -56,6 +56,11 @@ test('更新现有二维码只换显示名，配对码、类型、身份、地�
   assert.equal(next.expiresAt, previous.expiresAt)
   assert.deepEqual(previous, copy)
   assert.equal(renamePhonePairing(null, name), null)
+  const direct = { uri: pairingUri(offer), expiresAt: 100 }
+  const renamedDirect = renamePhonePairing(direct, name)
+  assert.deepEqual(parsePairingUri(renamedDirect.uri), { ...offer, name })
+  assert.equal(Object.hasOwn(renamedDirect, 'browserUri'), false, '直连模式不能凭改名新增浏览器配对入口')
+  assert.equal(renamedDirect.expiresAt, direct.expiresAt)
   const maximum = renamePhonePairing(previous, '服'.repeat(64))
   assert.equal(parsePairingUri(maximum.uri).name, '服'.repeat(64))
 })

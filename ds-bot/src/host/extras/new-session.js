@@ -17,6 +17,7 @@ export function checkIdle(rt, agent) {
   const id = agent.id
   const live = rt.live.get(id)
   if (agent.status !== 'idle' || live?.turn !== undefined || live?.pending !== undefined || queued(agent).length > 0
+    || rt.effortReplayTurn?.(id) !== undefined
     || rt.isSwitchingPart(id) || rt.isHandingOff?.(id) || hasPendingWork(rt, id) || rt.state.switching[id] !== undefined) {
     throw busy()
   }

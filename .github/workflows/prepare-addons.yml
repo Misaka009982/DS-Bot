@@ -1,0 +1,46 @@
+name: 增补迁移契约与专项
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-addons-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: 生成运行时声明并验证迁移接入
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node addons/check.mjs
+      - run: npm ci
+        working-directory: link
+      - run: npm ci
+        working-directory: ds-bot
+      - run: npm run harness
+        working-directory: ds-bot
+      - run: node scripts/rt-contract.mjs --write-types
+        working-directory: ds-bot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addons-runtime-types
+          path: ds-bot/src/host/rt-types.d.ts
+          if-no-files-found: error
+      - run: node scripts/rt-contract.mjs --check
+        working-directory: ds-bot
+      - run: npm run build
+        working-directory: ds-bot
+      - name: 检查增补、架构契约、安装顺序与远程权限
+        working-directory: ds-bot
+        run: node --import ./test/harness-resolve.mjs --test --test-timeout=120000 --test-force-exit "test/extra-*.test.js" test/rt-contract.test.js test/host-cycles.test.js test/shared-boundaries.test.js test/channel-registry.test.js test/install.test.js test/inbox.test.js test/diagnostics.test.js test/phone.test.js test/web-dm-send-durability.test.js test/tool-cells.test.js test/team-core.test.js test/settings-redesign.test.js
+      - run: npm run lint
+        working-directory: ds-bot
