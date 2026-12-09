@@ -603,13 +603,6 @@ export function install(rt) {
         seq => rt.sessionMentionRefs?.(curPart.sessionId, seq),
       )
       const partItems = stampPartSession(built.items, curPart.sessionId)
-      if (body.extraMessages === true) rt.extraProjectMessages?.(partItems, events, curPart.sessionId, { fullMessages: body.fullMessages === true })
-      if (body.steps === true) {
-        await rt.applySteps?.(partItems, events, curPart.sessionId, {
-          atTip: curBeforeSeq === undefined && curIndex === parts.length - 1,
-          extraSteps: body.extraSteps === true,
-        })
-      }
       // The newest part shows what the running round has said so far, where its call sits.
       // Collect settled `tool/result` callIds before splicing so neither same-page unparseable
       // results nor results from newer empty pages of this scan splice stale live rows.
@@ -629,6 +622,14 @@ export function install(rt) {
         }
       }
 
+      // 增强投影会插行和排序，必须等原始群回复按 built.open 的位置插入后再处理。
+      if (body.extraMessages === true) rt.extraProjectMessages?.(partItems, events, curPart.sessionId, { fullMessages: body.fullMessages === true })
+      if (body.steps === true) {
+        await rt.applySteps?.(partItems, events, curPart.sessionId, {
+          atTip: curBeforeSeq === undefined && curIndex === parts.length - 1,
+          extraSteps: body.extraSteps === true,
+        })
+      }
       const firstSeq = events[0]?.seq
       const more = hasMore && events.length > 0 && Number.isInteger(firstSeq)
         && (curBeforeSeq === undefined || firstSeq < curBeforeSeq)
