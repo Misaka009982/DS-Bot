@@ -528,10 +528,96 @@ export interface HostRuntime {
   existingCoordDb: any
   /** @owner src/host/capabilities.js */
   expandCapabilities: any
+  /** @owner src/host/extras/archive.js */
+  extraArchive: any
+  /** @owner src/host/extras/archive.js */
+  extraArchiveStatus: any
+  /** @owner src/host/extras/attachments.js */
+  extraAttachment: any
+  /** @owner src/host/extras/attachments.js */
+  extraAttachmentsView: any
+  /** @owner src/host/extras/write-settings.js */
+  extraAuthorizationPending: any
+  /** @owner src/host/extras/index.js */
+  extraBotView: any
+  /** @owner src/host/channel.js */
+  extraConfirmSend: any
+  /** @owner src/host/extras/delegations.js */
+  extraDelegationRead: any
+  /** @owner src/host/extras/delegations.js */
+  extraDelegationsAvailable: any
   /** @owner src/host/extra-folders.js */
   extraDirsOf: any
   /** @owner src/host/extra-folders.js */
   extraDirsOfSession: any
+  /** @owner src/host/extras/index.js */
+  extraEndpoint: any
+  /** @owner src/host/extras/index.js */
+  extraFullMessagesAllowed: any
+  /** @owner src/host/extras/private-goal.js */
+  extraGoalControl: any
+  /** @owner src/host/extras/private-goal.js */
+  extraGoalPrompt: any
+  /** @owner src/host/extras/private-goal.js */
+  extraGoalRejectStep: any
+  /** @owner src/host/extras/private-goal.js */
+  extraGoalTick: any
+  /** @owner src/host/extras/private-goal.js */
+  extraGoalTurnEnded: any
+  /** @owner src/host/extras/private-goal.js */
+  extraGoalView: any
+  /** @owner src/host/extras/terminals.js */
+  extraHasTerminals: any
+  /** @owner src/host/extras/index.js */
+  extraLearningApprovalAllowed: any
+  /** @owner src/host/extras/messages.js */
+  extraMessages: any
+  /** @owner src/host/extras/new-session.js */
+  extraMoveToFreshPart: any
+  /** @owner src/host/extras/new-session.js */
+  extraNewSession: any
+  /** @owner src/host/phone.js */
+  extraPairedDevices: any
+  /** @owner src/host/extras/private-goal.js */
+  extraPauseGoal: any
+  /** @owner src/host/extras/messages.js */
+  extraProjectMessages: any
+  /** @owner src/host/extras/index.js */
+  extraRemoteAccessError: any
+  /** @owner src/host/extras/index.js */
+  extraRemoteState: any
+  /** @owner src/host/extras/index.js */
+  extraResourceAccess: any
+  /** @owner src/host/extras/index.js */
+  extraResourcePermissions: any
+  /** @owner src/host/extras/messages.js */
+  extraSanitizeMessages: any
+  /** @owner src/host/extras/write-settings.js */
+  extraSettings: any
+  /** @owner src/host/parts.js */
+  extraStartFreshPart: any
+  /** @owner src/host/extras/tools.js */
+  extraStepsItems: any
+  /** @owner src/host/extras/messages.js */
+  extraTaskPage: any
+  /** @owner src/host/extras/terminals.js */
+  extraTerminal: any
+  /** @owner src/host/extras/terminals.js */
+  extraTerminalsAvailable: any
+  /** @owner src/host/extras/todos.js */
+  extraTodos: any
+  /** @owner src/host/extras/tool-changes.js */
+  extraToolChange: any
+  /** @owner src/host/extras/tools.js */
+  extraToolDetail: any
+  /** @owner src/host/extras/tools.js */
+  extraToolList: any
+  /** @owner src/host/extras/index.js */
+  extraView: any
+  /** @owner src/host/extras/workspace.js */
+  extraWorkspace: any
+  /** @owner src/host/extras/workspace.js */
+  extraWorkspaceAvailable: any
   /** @owner src/host/groups.js */
   failRoomTurn: any
   /** @owner src/host/message-feedback.js */
@@ -788,6 +874,10 @@ export interface HostRuntime {
   isCorruptSessionError: any
   /** @owner src/host/bot-tasks.js */
   isDurableProofStillValid: any
+  /** @owner src/host/extras/index.js */
+  isExtraEndpoint: any
+  /** @owner src/host/extras/index.js */
+  isExtraRead: any
   /** @owner src/host/folders.js */
   isFolder: any
   /** @owner src/host/parts.js */

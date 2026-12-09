@@ -2442,6 +2442,33 @@ test('room-chat skips consecutive filtered tail pages, splices open live rounds,
   assert.equal(page.cursor, null)
 })
 
+test('增补群历史跨空白尾页仍保留诊断、用户消息与运行中回复的顺序', async (t) => {
+  const { call, history, rt, stop } = start()
+  t.after(stop)
+  const { chief, room } = await team(call)
+  const events = [
+    { seq: 1, time: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } },
+    user(2, '发起本轮'),
+    relayCall(3, 'live-with-diagnostic'),
+    user(4, '下一条用户消息'),
+  ]
+  for (let seq = 5; seq <= 145; seq += 1) events.push({ seq, time: seq, type: 'step/end', data: {} })
+  history[room.id] = events
+  rt.roomProgress.set('live-with-diagnostic', {
+    roomId: room.id,
+    replies: [{ botId: chief, name: 'Chief', text: '运行中回复', time: 3.5 }],
+  })
+  const response = await call('extra-messages', { roomId: room.id })
+  assert.equal(response.ok, true, JSON.stringify(response.error))
+  assert.deepEqual(response.value.items.map(item => [item.kind, item.text]), [
+    ['diagnostic', '本轮工作已取消或中断'],
+    ['user', '发起本轮'],
+    ['bot', '运行中回复'],
+    ['user', '下一条用户消息'],
+  ])
+  assert.equal(response.value.cursor, null)
+})
+
 test('room-chat bounds empty page scanning at ROOM_EMPTY_SCAN_PAGES and keeps cursor resumable', async (t) => {
   const { call, ctx, history, stop } = start()
   t.after(stop)

@@ -44,6 +44,6 @@ jobs:
         working-directory: ds-bot
       - name: 检查增补、架构契约、安装顺序与远程权限
         working-directory: ds-bot
-        run: node --import ./test/harness-resolve.mjs --test --test-timeout=120000 --test-force-exit "test/extra-*.test.js" test/rt-contract.test.js test/host-cycles.test.js test/shared-boundaries.test.js test/channel-registry.test.js test/install.test.js test/inbox.test.js test/diagnostics.test.js test/phone.test.js test/web-dm-send-durability.test.js test/tool-cells.test.js test/team-core.test.js test/settings-redesign.test.js
+        run: node --import ./test/harness-resolve.mjs --test --test-timeout=120000 --test-force-exit "test/extra-*.test.js" test/rt-contract.test.js test/host-cycles.test.js test/shared-boundaries.test.js test/channel-registry.test.js test/install.test.js test/inbox.test.js test/diagnostics.test.js test/mobile.test.js test/phone.test.js test/web-dm-send-durability.test.js test/tool-cells.test.js test/team-core.test.js test/settings-redesign.test.js
       - run: npm run lint
         working-directory: ds-bot

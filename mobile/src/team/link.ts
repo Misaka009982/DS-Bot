@@ -85,8 +85,6 @@ export function useTeamLink(computer: SavedComputer, identity: PhoneIdentity, ho
   const clientRef = useRef<RpcClient | undefined>(undefined)
   const teamRef = useRef<TeamState | null>(null)
   teamRef.current = team
-  const computerRef = useRef(computer)
-  computerRef.current = computer
   const revision = useRef<number>(-1)
   const writes = useRef<Write[]>([])
   const liveKey = useRef<string | undefined>(undefined)
