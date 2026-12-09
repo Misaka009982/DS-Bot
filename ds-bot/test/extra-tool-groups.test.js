@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createNativeToolSource, nativeToolGroups } from '../src/client/extras/tool-groups.js'
-import { displayToolPath, groupToolRows, toolPresentation, uniqueTools } from '../src/shared/extras/tool-display.js'
+import { displayToolPath, toolPresentation, uniqueTools } from '../src/shared/extras/tool-display.js'
+import { groupToolRows } from '../src/shared/extras/tool-rows.js'
 import { createSource } from '../src/client/sources.js'
 
 const tool = (seq, name = 'read', turn = 1, callId = `call-${seq}`) => ({ key: `node-${seq}`, kind: 'tool-call', anchorSeq: seq, visibility: 'visible',

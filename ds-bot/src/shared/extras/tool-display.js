@@ -32,20 +32,6 @@ export function displayToolPath(filePath, workDir) {
   return starts && root ? `${root.slice(root.lastIndexOf('/') + 1)}/${path.slice(root.length + 1)}` : path
 }
 
-// 只合并消息之间连续的工具行；原调用与消息均不改写。
-export function groupToolRows(items, sessionId) {
-  const rows = []
-  for (const item of Array.isArray(items) ? items : []) {
-    if (!item || typeof item !== 'object') { rows.push(item); continue }
-    const previous = rows.at(-1)
-    const scope = row => JSON.stringify([row.sessionId ?? sessionId, ...new Set((row.tools ?? []).map(tool => tool.sessionId ?? row.sessionId ?? sessionId))])
-    if (item.kind === 'steps' && item.tools?.length && previous?.kind === 'steps' && scope(previous) === scope(item)) {
-      previous.tools.push(...item.tools)
-      if (typeof item.time === 'number') previous.end = item.time
-    } else rows.push(item.kind === 'steps' ? { ...item, tools: [...(item.tools ?? [])] } : item)
-  }
-  return rows
-}
 export function uniqueTools(tools, sessionId) {
   const result = []; const seen = new Map()
   for (const [index, original] of tools.entries()) {
