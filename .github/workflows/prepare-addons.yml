@@ -1,6 +1,9 @@
 name: 增补迁移契约与专项
 
 on:
+  push:
+    branches: ['feat/upstream-v*']
+    paths: ['.github/workflows/prepare-addons.yml']
   workflow_dispatch:
 
 permissions:
