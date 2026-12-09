@@ -65,6 +65,15 @@ const NOTE_SECTIONS = [`],
     await root.fiber.dispose()`],
 ])
 patch('ds-bot/src/host/parts.js', [
+  ['    const delay = HELD_RETRY_MS[Math.min(heldRetryCount, HELD_RETRY_MS.length - 1)]', `    const delay = HELD_RETRY_MS[Math.min(heldRetryCount, HELD_RETRY_MS.length - 1)]
+    globalThis.__recoveryProbe?.trace('held-retry-scheduled', { delay, sources: Object.keys(state.switching ?? {}) })`],
+  ['    heldRetryTimer = setTimeout(() => {\n      heldRetryTimer = undefined', `    heldRetryTimer = setTimeout(() => {
+      globalThis.__recoveryProbe?.trace('held-retry-start')
+      heldRetryTimer = undefined`],
+  ['      const before = inspectHandoffState(fresh, match)', `      const before = inspectHandoffState(fresh, match)
+      globalThis.__recoveryProbe?.trace('handoff-flush-before', { id: fresh.id, pass, state: before.state })`],
+  ['    let existing = inspectHandoffState(fresh, matchesExistingHandoff)', `    let existing = inspectHandoffState(fresh, matchesExistingHandoff)
+    globalThis.__recoveryProbe?.trace('handoff-existing', { oldSessionId, targetId, state: existing.state })`],
   ['  async function runSwitch(agent, job) {', `  async function runSwitch(agent, job) {
     globalThis.__recoveryProbe?.trace('switch-start', { id: agent.id, repair: job.toolHistoryRepair })`],
   ['    await rt.save()\n    for (let attempt = 1; ; attempt += 1) {\n      await agent.whenIdle()', `    await rt.save()

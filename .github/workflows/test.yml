@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
         version: [upstream, addons]
     steps:
       - uses: actions/checkout@v4
@@ -35,8 +35,7 @@ jobs:
         working-directory: target/ds-bot
       - run: npm run harness
         working-directory: target/ds-bot
-      - name: 添加只输出夹具阶段的诊断探针
-        run: node probe/addons/probe-v049-recovery.mjs target
-      - name: 原恢复断言与阶段时序对照
+      - run: npm run build
         working-directory: target/ds-bot
-        run: node --import ./test/harness-resolve.mjs --test --test-timeout=120000 --test-force-exit test/orphan-tool-use-recovery.test.js
+      - name: 原分片并发、文件顺序与恢复阶段对照
+        run: node probe/addons/probe-v049-shard.mjs target
