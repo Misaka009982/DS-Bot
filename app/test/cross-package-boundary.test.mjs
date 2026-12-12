@@ -58,8 +58,9 @@ const ALLOWED_CROSS_PACKAGE_TARGETS = [
   'ds-bot/src/client/error-boundary.js',
   'ds-bot/src/client/error-toast.js',
   'ds-bot/src/client/exchange.js',
-  // 增补只暴露公共入口：轻量历史读取和按需工具加载，禁止直连内部组件。
+  // 增补只暴露轻量读取和工具视图两个公共入口，禁止直连内部组件。
   'ds-bot/src/client/extras/index.js',
+  'ds-bot/src/client/extras/tool-views.js',
   'ds-bot/src/client/feedback.js',
   'ds-bot/src/client/file-save.js',
   'ds-bot/src/client/file-target.js',

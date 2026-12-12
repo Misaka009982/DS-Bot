@@ -1,11 +1,10 @@
 // 仅桌面使用已有可重试分块加载；插件客户端仍同步打包，空工具列表不触发加载。
 import { createElement as h, Suspense } from 'react'
 import { createChunkLoader, createRetryableLazy } from '../retryable-lazy.js'
-import { loadExtraTools } from '../../../../ds-bot/src/client/extras/index.js'
 
 const loadMod = createChunkLoader(
-  loadExtraTools,
-  /\/tools(?:-[^/?#]+)?\.js(?:$|[?#])/i,
+  () => import('../../../../ds-bot/src/client/extras/tool-views.js'),
+  /\/tool-views(?:-[^/?#]+)?\.js(?:$|[?#])/i,
 )
 const LazyToolSteps = createRetryableLazy(loadMod, mod => mod.ToolSteps)
 const LazyNativeTools = createRetryableLazy(loadMod, mod => mod.NativeTools)

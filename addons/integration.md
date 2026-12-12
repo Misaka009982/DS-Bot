@@ -43,7 +43,7 @@
 | `ds-bot/src/host/extras/delegations.js` | 基于 DSH 持久父子目录、实际子会话与结算事件的只读委派；协议见 [delegations.md](delegations.md) |
 | `ds-bot/src/host/extras/resources.js`、`terminals.js`、`workspace.js`、`tool-changes.js` | 设备资源授权／短期句柄、真实用户 PTY、受限文件与实际修改记录；协议见 [resources.md](resources.md) |
 | `ds-bot/src/shared/extras/` | 纯文本脱敏、增补文案与服务器配对名称校验／二维码元数据更新 |
-| `ds-bot/src/client/extras/` | 电脑设置、设备授权、折叠工具与消息读取适配；`index.js` 作为桌面公共入口，只直接导出轻量读取并提供工具详情的动态加载；网页文件参数由 `file-tools.js` 呈现，`file-arguments.js` 只解释完整参数 |
+| `ds-bot/src/client/extras/` | 电脑设置、设备授权、折叠工具与消息读取适配；`index.js` 仅导出轻量聊天读取，工具视图由独立公共入口 `tool-views.js` 按需加载；网页文件参数由 `file-tools.js` 呈现，`file-arguments.js` 只解释完整参数 |
 | `ds-bot/src/shared/extras/myers-diff.js`、`app/ui/src/myers-diff.js` | 将固定上游的纯差异算法原样提取到共享目录，桌面旧路径仅转导出；插件不再反向依赖桌面目录，开发容器只需原有插件挂载 |
 | `app/ui/src/lazy-client/extra-tools-lazy.js` | 复用桌面已有的可重试分块加载，工具详情不进入首屏必需 JS；插件单包入口不变 |
 | `mobile/src/extras/` | 手机安全开关、工具详情、待办与后台任务阅读 |
