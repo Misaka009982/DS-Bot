@@ -106,6 +106,8 @@ test('vite.config.js emits POSIX forward-slash IDs under Windows path.win32 + fi
     // Primary bug: primitives.js resolved from ds-bot client & app/ui/src must match Rolldown POSIX ID
     { source: './dsh-primitives.js', importers: clientImporters, expected: 'C:/repo/app/ui/src/primitives.js' },
     { source: '.\\dsh-primitives.js', importers: clientImporters, expected: 'C:/repo/app/ui/src/primitives.js' },
+    { source: '../dsh-primitives.js', importers: ['C:\\repo\\ds-bot\\src\\client\\extras\\tools.js', 'C:/repo/ds-bot/src/client/extras/tools.js'], expected: 'C:/repo/app/ui/src/primitives.js' },
+    { source: '..\\dsh-primitives.js', importers: ['C:\\repo\\ds-bot\\src\\client\\extras\\file-tools.js'], expected: 'C:/repo/app/ui/src/primitives.js' },
     { source: '../../../ds-bot/src/client/dsh-primitives.js', importers: uiImporters, expected: 'C:/repo/app/ui/src/primitives.js' },
     { source: '..\\..\\..\\ds-bot\\src\\client\\dsh-primitives.js', importers: uiImporters, expected: 'C:/repo/app/ui/src/primitives.js' },
     { source: 'C:\\repo\\ds-bot\\src\\client\\dsh-primitives.js', importers: uiImporters, expected: 'C:/repo/app/ui/src/primitives.js' },

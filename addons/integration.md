@@ -51,7 +51,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 37 个固定接入文件（81 个唯一锚点）；移除上游已退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 37 个固定接入文件（84 个唯一锚点）；移除上游已退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -82,8 +82,8 @@
 | `app/ui/src/chat-transcript.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；增补步骤／脱敏页保持完整读取，上游普通群聊仍用增量刷新。私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现，保留上游设置懒加载 |
 | `mobile/src/connection.ts` | 只增可选字段，不破坏原状态契约 |
 | `mobile/src/team/link.ts`、`gate.ts` | 发送前手机门禁、增强读取、撤销时拒绝旧回包 |
-| `mobile/src/screens/Settings.tsx`、`manage.tsx` | 一处设置组件插入 |
-| `mobile/src/screens/Chat.tsx`、`chat/items.tsx` | 一处任务入口、工具／状态行及授权缓存隔离 |
+| `mobile/src/screens/Settings.tsx`、`manage.tsx` | 设置组件插入；待办和旧任务历史放在现有 Bot／群聊详情，设备及授权范围变化时重新挂载 |
+| `mobile/src/screens/Chat.tsx`、`chat/items.tsx` | 工具／状态行及授权缓存隔离；不在聊天列表上方增加任务栏 |
 | `link/src/pairing.ts` | 原公钥匹配后才刷新名称，保留类别与配对时间 |
 
 `manifest.json` 的 `anchor` 保留原接入检查；同一文件的新增接入由可选 `anchors` 逐项验证。换段需语义核对 `recoverNewPart` 的空闲／恢复判断、`startSwitch` 的错误／恢复流程、事务 `stage`／`beforeCommit`／`commit`、模型／权限应用和 `moveSchedules`。调用方校验使用内存函数，不写入持久状态；主 Bot 回执和设备授权必须在原子提交前重验。新段准备、提交或归档失败后释放租约，由上游清理孤立新段或保留恢复标记；不能仅凭锚点存在断言兼容。

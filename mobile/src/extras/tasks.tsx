@@ -4,7 +4,7 @@ import { useTeam } from '../team/context.tsx'
 import { getLang } from '../ui/i18n.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 import { extraText } from '../../../ds-bot/src/shared/extras/copy.js'
-import { Item, type ChatItem } from '../screens/chat/items.tsx'
+import { Item, PhotoViewer, PhotoViewerCtx, type ChatItem, type ImageRef } from '../screens/chat/items.tsx'
 import { keysOf } from '../screens/chat/rows.ts'
 import type { Bot, BotTask, Room } from '../connection.ts'
 import type { TodoItem } from './types.ts'
@@ -22,6 +22,7 @@ function TaskHistory({ botId, task, close }: { botId: string; task: BotTask; clo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [photos, setPhotos] = useState<{ sessionId: string; refs: ImageRef[]; index: number } | null>(null)
   const [todos, setTodos] = useState<TodoItem[] | null>(null)
   const generation = useRef(0)
   const inflight = useRef(false)
@@ -50,7 +51,7 @@ function TaskHistory({ botId, task, close }: { botId: string; task: BotTask; clo
   useEffect(() => {
     generation.current += 1
     inflight.current = false
-    setPage(null); setOlder([]); setOpen({}); setTodos(null)
+    setPage(null); setOlder([]); setOpen({}); setPhotos(null); setTodos(null)
     void loadRef.current()
     return () => { generation.current += 1 }
   }, [scope])
@@ -58,6 +59,7 @@ function TaskHistory({ botId, task, close }: { botId: string; task: BotTask; clo
   const items = [...older, ...(page?.items ?? [])]
   const keys = keysOf(items)
   return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+    <PhotoViewerCtx.Provider value={setPhotos}>
     <View style={{ flex: 1, backgroundColor: p.main, paddingTop: 24 }}>
       <View style={{ padding: 16, flexDirection: 'row', gap: 12 }}>
         <Text style={[typeScale.settingsRow, { flex: 1, color: p.ink }]}>{task.title}</Text>
@@ -73,7 +75,9 @@ function TaskHistory({ botId, task, close }: { botId: string; task: BotTask; clo
         {busy ? <Text style={{ color: p.ink3 }}>{text('Loading…')}</Text> : null}
         {items.map((item, i) => <Item key={keys[i]} item={item} sessionId={item.sessionId ?? page?.sessionId} p={p} flat maxWidth="100%" inRoom={false} open={open[keys[i]]} onToggle={() => setOpen(prev => ({ ...prev, [keys[i]]: !prev[keys[i]] }))} />)}
       </ScrollView>
+      <PhotoViewer open={photos} onClose={() => setPhotos(null)} />
     </View>
+    </PhotoViewerCtx.Provider>
   </Modal>
 }
 

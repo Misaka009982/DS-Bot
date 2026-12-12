@@ -38,7 +38,6 @@ import { createOutboxHistory, keysOf, outboxWindow, reconcileOutbox, sendBaselin
 import { DocumentView } from './chat/document-view'
 import { Actions, Item, PhotoViewer, PhotoViewerCtx, type ChatItem, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
-import { ChatTasks } from '../extras/tasks.tsx'
 import { isComputerHandoff } from '../../../ds-bot/src/shared/mark-states.js'
 import { directChatBlock, ownWorkOf, workMarkState } from '../team/mark-state.ts'
 
@@ -977,7 +976,6 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     <PhotoViewerCtx.Provider value={setPhotos}>
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={KEYBOARD_GAP - insets.bottom} style={[styles.screen, { backgroundColor: p.main }]}>
       {header}
-      <ChatTasks key={`${computer?.hostKey}:${messageScope}:${id}`} bot={bot} room={room} />
       {room !== undefined && (room as { goal?: Goal }).goal ? <GoalBar goal={(room as { goal?: Goal }).goal!} p={p} /> : null}
       <View style={styles.list} onLayout={event => setChatWidth(event.nativeEvent.layout.width - 24)}>
         {gone

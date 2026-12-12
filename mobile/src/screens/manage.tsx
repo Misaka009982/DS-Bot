@@ -27,6 +27,7 @@ import type { Bot, Room, TeamState } from '../connection.ts'
 import { capabilityStatusText } from '../team/capabilities.ts'
 import { ModelMenu, ModelPicker } from './model-menu.tsx'
 import { BotExtras, PermissionChoices } from '../extras/settings.tsx'
+import { ChatTasks } from '../extras/tasks.tsx'
 
 export const SHAPES = PICKER_SHAPES
 export const COLORS = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'violet', 'magenta', 'gray', 'aurora']
@@ -214,7 +215,7 @@ function useOpenWhenListed(navigation: any) {
 
 export function BotDetails({ route, navigation }: any) {
   const { p, dark } = useTheme()
-  const { team } = useTeam()
+  const { team, computer } = useTeam()
   const { run, error } = useWrite(navigation)
   const shown = useContext(MarksShown)
   const avatarBottom = useRef(0)
@@ -280,6 +281,7 @@ export function BotDetails({ route, navigation }: any) {
         {team?.memory === false ? null : <MemorySummary bot={bot} onOpen={() => navigation.navigate('Memory', { id: bot.id, name: bot.name, group: false })} />}
         <UsageSummary bot={bot} onOpen={() => navigation.navigate('Usage', { botId: bot.id, name: bot.name, sessionId: bot.sessionId })} />
         <ScheduleSummary bot={bot} onOpen={() => navigation.navigate('Schedules', { botId: bot.id, name: bot.name, sessionId: bot.sessionId })} />
+        <ChatTasks key={`${computer?.hostKey}:${team?.extras?.schema}:${team?.extras?.fullMessages === true}:${bot.id}`} bot={bot} />
       </ScrollView>
     </Screen>
   )
@@ -582,7 +584,7 @@ const ROOM_MODES: [string, string][] = [['admin', 'Admin leads'], ['everyone', '
 // admin marked, the goal, who answers, memory and usage. Its gear opens the group settings.
 export function GroupDetails({ route, navigation }: any) {
   const { p, dark } = useTheme()
-  const { team } = useTeam()
+  const { team, computer } = useTeam()
   const room = roomOf(team, route.params?.roomId ?? '')
   if (room === undefined) return <Screen title=""><BackRow title="" onBack={() => navigation.goBack()} /></Screen>
   const bots = team?.bots ?? []
@@ -635,6 +637,7 @@ export function GroupDetails({ route, navigation }: any) {
             </Pressable>
           </>
         )}
+        <ChatTasks key={`${computer?.hostKey}:${team?.extras?.schema}:${team?.extras?.fullMessages === true}:${room.id}`} room={room} />
       </ScrollView>
     </Screen>
   )

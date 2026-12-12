@@ -41,14 +41,14 @@
     { "path": "ds-bot/src/client/index.js", "anchor": "createNativeToolSource(chat, roster)", "anchors": ["inject: toolFace }, ToolCell)"] },
     { "path": "ds-bot/src/client/cells.js", "anchor": "h(NativeTools, {", "anchors": ["groupToolRows(sourceItems, sessionId)", "useExtraToolGroups?.(groups => groups.get(node?.key))"] },
     { "path": "app/ui/src/chat-transcript.js", "anchor": "await extraChatRead(call," },
-    { "path": "app/vite.config.js", "anchor": "['extras/tools.js', lazyTarget('extra-tools-lazy.js')]" },
+    { "path": "app/vite.config.js", "anchor": "['extras/tools.js', lazyTarget('extra-tools-lazy.js')]", "anchors": ["if (target.endsWith('/ds-bot/src/client/dsh-primitives.js')) return primitivesPath"] },
     { "path": "ds-bot/src/client/team-core/pull.js", "anchor": "{ key: 'extras', mode: 'json', fallback: null }" },
     { "path": "mobile/src/connection.ts", "anchor": "extras?: { schema:", "anchors": ["defaults?: { schema:"] },
     { "path": "mobile/src/team/link.ts", "anchor": "permissionWrite(endpoint, payload)" },
     { "path": "mobile/src/team/gate.ts", "anchor": "endpoint !== 'extra-permission-write'" },
     { "path": "mobile/src/screens/Settings.tsx", "anchor": "<PermissionSafetySwitch />" },
-    { "path": "mobile/src/screens/manage.tsx", "anchor": "<BotExtras bot={bot} />" },
-    { "path": "mobile/src/screens/Chat.tsx", "anchor": "<ChatTasks key=" },
+    { "path": "mobile/src/screens/manage.tsx", "anchor": "<BotExtras bot={bot} />", "anchors": ["${bot.id}`} bot={bot} />", "${room.id}`} room={room} />"] },
+    { "path": "mobile/src/screens/Chat.tsx", "anchor": "const messageScope = `${team?.extras?.schema ?? 0}:" },
     { "path": "mobile/src/screens/chat/items.tsx", "anchor": "import { MessageNote, ToolSteps }" },
     { "path": "link/src/pairing.ts", "anchor": "refreshDeviceName(device, hello.name)" }
   ]

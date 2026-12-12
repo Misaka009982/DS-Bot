@@ -354,8 +354,8 @@ export function createOwnPrimitivesPlugin(paths = {}) {
       const fromClient = imp.includes('/ds-bot/src/client/')
       const fromUi = imp.startsWith(`${appUiSrcDir}/`) && !imp.startsWith(`${appUiSrcDir}/lazy-client/`)
       const impDir = parentDirOf(imp)
-      if ((norm === './dsh-primitives.js' && fromClient)
-        || norm.endsWith('/ds-bot/src/client/dsh-primitives.js')) return primitivesPath
+      const target = norm.startsWith('.') && imp ? normPath(resolve(impDir, norm)) : norm
+      if (target.endsWith('/ds-bot/src/client/dsh-primitives.js')) return primitivesPath
       if ((norm === './settings-entry.js' && fromClient)
         || norm.endsWith('/ds-bot/src/client/settings-entry.js')) return settingsEntryPath
       if ((norm === './settings-pages.js' && fromClient)
