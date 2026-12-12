@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -97,11 +98,29 @@ test('名称或服务器地址无效时不部分保存，已有名称和配对�
 
 test('名称写盘失败回退内存，不误报改名成功或轮换已有配对身份', async t => {
   const fixture = storedPhone(t, { serverName: '原服务器' })
-  mkdirSync(`${fixture.path}.${process.pid}.tmp`)
-  await assert.rejects(fixture.rt.phoneEndpoint('phone-set', { serverName: '新服务器' }))
+  const write = fs.writeFileSync
+  let failures = 0
+  // 上游临时文件名带随机后缀；在实际写入边界注入故障，不依赖文件名生成算法。
+  const patch = t.mock.method(fs, 'writeFileSync', (path, ...args) => {
+    if (String(path).startsWith(`${fixture.path}.`) && String(path).endsWith('.tmp')) {
+      failures += 1
+      throw Object.assign(new Error('模拟写盘失败'), { code: 'EIO' })
+    }
+    return write(path, ...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(fixture.rt.phoneEndpoint('phone-set', { serverName: '新服务器' }), { code: 'EIO' })
+  } finally {
+    patch.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(failures, 1, '必须命中真实写盘路径')
   assert.equal(fixture.rt.phoneView().serverName, '原服务器')
   assert.deepEqual(fixture.read(), fixture.saved)
   assert.deepEqual(fixture.rt.extraPairedDevices(), fixture.saved.devices)
+  assert.equal((await fixture.rt.phoneEndpoint('phone-set', { serverName: '新服务器' })).serverName, '新服务器')
+  assert.deepEqual(fixture.read(), { ...fixture.saved, serverName: '新服务器' })
 })
 
 test('手机和浏览器仍不能远程改服务器配对设置，名称不是授权依据', () => {

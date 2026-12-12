@@ -583,13 +583,13 @@ export interface HostRuntime {
   /** @owner src/host/extras/messages.js */
   extraMessages: any
   /** @owner src/host/extras/new-session.js */
-  extraMoveToFreshPart: any
-  /** @owner src/host/extras/new-session.js */
   extraNewSession: any
   /** @owner src/host/phone.js */
   extraPairedDevices: any
   /** @owner src/host/extras/private-goal.js */
   extraPauseGoal: any
+  /** @owner src/host/extras/new-session.js */
+  extraPrepareNewPart: any
   /** @owner src/host/extras/messages.js */
   extraProjectMessages: any
   /** @owner src/host/extras/index.js */
@@ -604,8 +604,6 @@ export interface HostRuntime {
   extraSanitizeMessages: any
   /** @owner src/host/extras/write-settings.js */
   extraSettings: any
-  /** @owner src/host/parts.js */
-  extraStartFreshPart: any
   /** @owner src/host/extras/tools.js */
   extraStepsItems: any
   /** @owner src/host/extras/messages.js */

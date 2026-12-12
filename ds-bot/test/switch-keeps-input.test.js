@@ -1141,7 +1141,9 @@ test('增补新建会话转交失败时把尚未转交的输入留在旧会话�
   assert.equal(result.ok, true)
   assert.equal(result.value.sessionId, 's1')
   assert.deepEqual(inboxTexts(host.agentOf('b')), ['尚未转交的新输入'])
-  assert.deepEqual(host.state().switching, { b: { botId: 'b' } })
+  // 事务快照保留新段日志，提交后内存已移除；恢复按已提交的归属识别新段。
+  assert.deepEqual(host.state().switching, { b: { botId: 'b', freshId: 's1' } })
+  assert.deepEqual(host.rt.state.switching, { b: { botId: 'b' } })
   assert.equal(host.archived.some(([id]) => id === 'b'), false)
   host.rt.ensureCapabilities = ensure
   await host.rt.heldBack()
@@ -1239,8 +1241,15 @@ test('增补新建会话的定时迁移失败时保留恢复标记且不归档�
   const result = await host.call('extra-new-session', { botId: 'b', sessionId: 'b' })
   assert.equal(result.ok, true)
   assert.equal(result.value.sessionId, 's1')
-  assert.deepEqual(host.state().switching, { b: { botId: 'b' } })
+  assert.deepEqual(host.state().switching, { b: { botId: 'b', freshId: 's1' } })
+  assert.deepEqual(host.rt.state.switching, { b: { botId: 'b' } })
   assert.equal(host.archived.some(([id]) => id === 'b'), false)
+  host.rt.moveSchedules = async () => {}
+  await host.rt.heldBack()
+  assert.deepEqual(host.archived, [['b', { stopActivity: true }]])
+  assert.deepEqual(host.state().switching, {})
+  assert.equal(host.rt.chatOf('b'), 's1')
+  assert.equal(host.created.length, 1)
 })
 
 test('主 Bot 的暂停回执接入真实新会话流程，保留身份、记忆配置、模型和旧历史', async t => {
@@ -1306,7 +1315,8 @@ test('主 Bot 的新会话回执明确报告定时交接未完成，不再重复
   const result = JSON.parse(await host.tool('new_bot_session', { bot: 'Writer', pause_id: pause.pause_id, reason: '替换故障会话' }, 'a'))
   assert.equal(result.session_changed, true); assert.equal(result.session_id, 's1')
   assert.equal(result.handoff_pending, true); assert.equal(result.recovery_verified, false)
-  assert.deepEqual(host.state().switching, { b: { botId: 'b' } })
+  assert.deepEqual(host.state().switching, { b: { botId: 'b', freshId: 's1' } })
+  assert.deepEqual(host.rt.state.switching, { b: { botId: 'b' } })
   assert.equal(host.archived.some(([id]) => id === 'b'), false)
   await assert.rejects(host.tool('pause_bot', { bot: 'Writer', reason: '交接未完成时再暂停' }, 'a'), error => error.code === 'bot/busy')
   await assert.rejects(host.tool('new_bot_session', { bot: 'Writer', pause_id: pause.pause_id, reason: '再换一次' }, 'a'), error => error.code === 'bot/stale')
