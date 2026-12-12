@@ -3,6 +3,7 @@
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 import { within } from './folders.js'
+import { toolSchemasByName, toolSchemasOf } from './tools.js'
 import { unquote } from './text.js'
 import { fileTargetsOf as targetsOf, patchParserAvailable } from './native-targets.js'
 import { installWritableFolders } from './extras/writable-folders.js'
@@ -106,7 +107,16 @@ export function install(rt) {
     return (await covered(call, sessionId)) ? 'allowed-once' : next()
   }, { prepend: true })
 
-  const sectionFor = (sessionId) => {
+  const hasWorkingDirectoryTool = (agent) => {
+    if (agent === undefined) return true
+    const listed = toolSchemasOf(ctx, agent)
+    if (listed !== undefined) return listed.some(schema => schema.name === 'working_directory')
+    const probed = toolSchemasByName(ctx, agent, ['working_directory'])
+    if (probed !== undefined) return probed.length > 0
+    return true
+  }
+
+  const sectionFor = (sessionId, agent) => {
     const extras = extraDirsOfSession(sessionId)
     if (extras.length === 0) return ''
     const bot = sessionId === undefined ? undefined : rt.botOf(rt.selfOf(sessionId))
@@ -124,9 +134,10 @@ export function install(rt) {
     }
     const fileTools = patchParserAvailable ? 'write, edit or apply_patch' : 'write or edit'
     const native = writableFolders.available()
+    const workingDirHint = hasWorkingDirectoryTool(agent) ? ' working_directory can take this conversation into one of these folders.' : ''
     const note = native
-      ? '使用完整路径。在 workspace-write 模式下，已授权且仍有效的额外目录会登记为当前会话的可写目录；Linux／macOS 的文件工具与新启动的 Shell 命令可正常写入，Windows 仅文件工具支持这类额外授权。先正常调用工具，不要仅因路径在额外目录就申请 danger-full-access；实际越界或其他权限限制仍按工具提示处理。目录变化不改变已启动的终端或后台进程的权限，需要重新创建进程。working_directory 可以进入这些目录。'
-      : `Use full paths for files there. When the sandbox denies a ${fileTools} there, retry that exact call once with sandbox_permissions "danger-full-access" and a justification: DS Bot approves it for these folders without asking the user. A shell command that changes files there asks the user, so change those files with the file tools. working_directory can take this conversation into one of these folders.`
+      ? `使用完整路径。在 workspace-write 模式下，已授权且仍有效的额外目录会登记为当前会话的可写目录；Linux／macOS 的文件工具与新启动的 Shell 命令可正常写入，Windows 仅文件工具支持这类额外授权。先正常调用工具，不要仅因路径在额外目录就申请 danger-full-access；实际越界或其他权限限制仍按工具提示处理。目录变化不改变已启动的终端或后台进程的权限，需要重新创建进程。${hasWorkingDirectoryTool(agent) ? 'working_directory 可以进入这些目录。' : ''}`
+      : `Use full paths for files there. When the sandbox denies a ${fileTools} there, retry that exact call once with sandbox_permissions "danger-full-access" and a justification: DS Bot approves it for these folders without asking the user. A shell command that changes files there asks the user, so change those files with the file tools.${workingDirHint}`
     return [
       '## Your extra folders',
       `Besides your working folder, you also work in ${extras.length === 1 ? 'this folder' : 'these folders'}:`,
@@ -140,7 +151,7 @@ export function install(rt) {
     name: 'bot-extra-folders',
     order: 10315,
     interpolate: false,
-    text: context => sectionFor(context?.agent?.id),
+    text: context => sectionFor(context?.agent?.id, context?.agent),
   }), 'ds-bot: extra folders section')
 
   const normCase = path => (process.platform === 'win32' ? path.toLowerCase() : path)

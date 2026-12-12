@@ -135,7 +135,7 @@ export function install(rt) {
         const discarded = new Set(before.filter(message => !retained.has(message.id)).map(message => message.id)).size
         let reason
         try { checkIdle(rt, agent) } catch (error) { if (error.code !== 'bot/busy') throw error; reason = error.message }
-        if (reason === undefined && (typeof agent.runMaintenance !== 'function' || typeof rt.extraStartFreshPart !== 'function')) reason = '当前宿主不支持安全新建会话。'
+        if (reason === undefined && (typeof agent.runMaintenance !== 'function' || typeof rt.recoverNewPart !== 'function')) reason = '当前宿主不支持安全新建会话。'
         current()
         const ready = reason === undefined
         const receipt = ready ? { id: randomUUID(), callerId: caller.id, sourceId, sessionId, settings: settingsKey(target), createdAt: Date.now() } : null
@@ -150,7 +150,7 @@ export function install(rt) {
 
   rt.addTeamTool(defineTool({
     name: 'new_bot_session',
-    description: '仅主 Bot 可用。用同一调用会话中 pause_bot 成功返回的 pause_id，为目标普通、非私有 Bot 新建干净私聊。保留 Bot 身份、长期记忆、设置、模型、权限、工作目录和旧历史，不复制旧上下文。收到新输入、会话或设置变化、回执过期均拒绝；不清除故障标记，不自动重发任务，也不代表故障已解决。',
+    description: '仅主 Bot 可用。用同一调用会话中 pause_bot 成功返回的 pause_id，为目标普通、非私有 Bot 新建干净私聊。保留 Bot 身份、长期记忆、设置、模型、权限、工作目录和旧历史，调用上游干净换段，不复制旧上下文。收到新输入、会话或设置变化、回执过期均拒绝；旧段故障记录按上游恢复规则结清，不自动重发任务，也不代表故障已解决。',
     parameters: { bot: BOT, pause_id: { type: 'string', required: true, description: 'pause_bot 在 new_session_ready=true 时返回的 pause_id，按原值传入；不能猜测或复用其他主 Bot 的回执' }, reason: REASON },
     output,
     async execute(args, exec) {

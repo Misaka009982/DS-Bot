@@ -36,7 +36,7 @@ function start(t) {
     isSwitchingPart: () => false, isHandingOff: () => false, waitsForApproval: () => false, hasSubagents: () => false, runningJobs: () => [],
     addTeamTool: def => { rt.teamTools.push(def) },
     removeTeamTool: name => { rt.teamTools = rt.teamTools.filter(def => def.name !== name) },
-    extraStartFreshPart: () => {},
+    recoverNewPart: () => {},
     resolveAgent: async id => { await beforeResolve(id); return agents.get(id) },
     extraNewSession: async (body, authorize) => {
       authorize()

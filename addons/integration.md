@@ -2,8 +2,8 @@
 
 ## 固定基线
 
-- 正式版本：`0.4.9`（`Fei-Craft/DS-Bot`）。
-- 完整提交：`26ea17e6f12b216b5e9c3ddc1e78042bd3cc3a70`。
+- 正式版本：`0.4.12`（`Fei-Craft/DS-Bot`）。
+- 完整提交：`f45bf59c9820616ed0d774d96eb2dc28f51a9288`。
 - 增补版本／发布 tag／包版本：统一由 `manifest.json` 记录，禁止猜测最新版。
 - 依赖锁文件沿用选定的上游正式提交，不修改 DSH 安装文件或用户的 `.dsh` 数据。
 
@@ -11,12 +11,12 @@
 
 相似功能优先使用上游实现；与用户已确认需求不一致时，只保留必要的增补差异，不用旧补丁覆盖上游新机制。
 
-| 功能 | v0.4.9 的处理 |
+| 功能 | v0.4.12 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
 | Bot 协作、群目标、隐藏工作 | `coordination-db.js`、`dsh-adapter.js`、`resume.js`、`bot-tasks.js`、`groups.js`、`goals.js`、`steer.js` 和 `agent-commands.js` 沿用上游；增补通过现有数据库查询等待，不接入旧 `extraKeepForeground` 例外 |
 | 消息发送与旧后台任务 | 完全沿用上游主对话内 queue／steer 及隐藏委派保护，移除增补默认方式和覆盖模块；旧 Bot 后台任务按上游保留只读历史，退役工具不重新注册 |
-| 目标与新建会话 | 保留用户显式启动的私聊目标和干净新建入口；目标不再限制消息方式，复用上游空闲状态、切段锁、转交及恢复，保留 `agentPreset` |
+| 目标与换段 | 采用上游按钮、`/new-part`、`recoverNewPart` 和分段历史；移除 Manage 重复入口及独立创建逻辑。私聊目标仍由用户显式启动，手动干净换段暂停目标；主 Bot 回执与旧客户端仅作上游事务的受限调用方 |
 | 聊天与工具 | 保留上游桌面 Session 分页、订阅、输入框与专用卡片；普通工具继续按用户要求默认收成一条总数、单项标题、命令与输出三层。群聊增补订阅与上游一样只在群聊且有 feed 时启用 |
 | 聊天附件 | 桌面保留上游 `stage-file`／`send`；远程增补只补分片、配对设备归属和提交状态查询，最终发送复用上游 `sendUser`、DSH `fileUploads` 及落盘确认；未确认不报告成功、不自动重发 |
 | 工作区、终端及委派 | 上游桌面实现及本机端点边界保持原样；额外目录新增按 Session 的原生写授权，远程资源仍使用真实父子归属、受限根和逐设备读写授权 |
@@ -33,7 +33,7 @@
 | `ds-bot/src/host/extras/memory-model.js` | 独立记忆模型与思考档位校验，模型和档位作为一项配置保存；调用前重验，显式选择失败不回退 |
 | `ds-bot/src/host/extras/writable-folders.js` | 通过公开 `registerWritableRoot` 为当前模型 Bot 的 Session 登记额外目录；每步及工具执行前重验，保存撤权、释放、接管和卸载时清理；缺接口保留旧路径，不扩大部署级权限 |
 | `ds-bot/src/host/extras/write-settings.js`、`access.js` | 串行设置保存、失败回退与设备消息授权 |
-| `ds-bot/src/host/extras/new-session.js`、`ds-bot/src/client/extras/new-session.js` | Manage 中确认新建干净私聊；保留 Bot 设置／记忆和旧历史，复用原切段交接及恢复 |
+| `ds-bot/src/host/extras/new-session.js` | 旧客户端与主 Bot 的上游换段适配，保留空闲保护、目标暂停和提交前授权校验；不再创建 Session 或维护分段链，客户端重复组件已删除 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
 | `ds-bot/src/host/extras/private-goal.js`、`ds-bot/src/client/extras/private-goal.js` | 用户显式启动的私聊持久目标、完成／阻塞记录、空闲续跑与停止保护；协议见 [private-goal.md](private-goal.md) |
 | `ds-bot/src/host/extras/pending-work.js` | 通过上游逻辑地址和现有协作数据库检查等待、子工作及未读结果，不创建数据库；供目标、新建会话和归档共用 |
@@ -51,7 +51,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件；额外目录授权继续保留，群聊 API 沿用上游实现。v0.4.9 的增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 37 个固定接入文件（81 个唯一锚点）；移除上游已退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -65,7 +65,7 @@
 | `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
 | `host/remote.js` | Gateway 不得冒充已配对设备，不得修改电脑授权 |
-| `host/parts.js` | 可选增强投影／工具字段；新建会话只替换上下文准备，复用原切段锁／转交／恢复；历史采用上游冷读取，旧任务无法证明历史边界时增补明确拒绝；现有 pre-step 拒绝失效的私聊目标续跑，正常用户输入保持原行为 |
+| `host/parts.js` | 换段统一走上游 `recoverNewPart`／`startSwitch`／`moveOn`，只增加可选提交前校验、新旧 Session 租约与手动目标暂停；历史冷读取、分段标记和换段事件沿用上游。保留可选增强投影／工具字段、旧任务边界拒绝与失效目标输入检查 |
 | `host/mobile.js` | 群聊增强投影放在上游逐页读取循环内，保留空白页连续扫描与历史边界；历史采用上游冷读取 |
 | `host/feed.js` | 稳定命名原 SSE 会话事件回调供测试定位，不新增监听器、不改变消息发布或权限 |
 | `host/constants.js`、`host/builtin-packs.js` | 登记 `pause_bot`／`new_bot_session` 并纳入原 `team-admin` 包；普通 Bot 默认不可见，执行仍由服务端校验主角色。`constants.js` 另外登记只允许更新自身私聊目标的 `bot_goal` |
@@ -75,10 +75,10 @@
 | `host/prompt.js` | 主 Bot 先暂停并取得回执，再新建干净会话；禁止盲目重试、重放非幂等任务或把切换成功当作故障恢复 |
 | `shared/browser-endpoints.js`、`shared/remote-endpoints.js` | 按上游权限分类逐项登记增补端点；团队默认、委派、历史 diff 与资源读写分别验权，完整消息不授予终端／文件／学习审批权限，不放开原本机端点或 DSH Agent 浏览器权限 |
 | `client/settings.js` | 通用 → 基础插入默认归档开关，高级插入按服务器能力门控的独立记忆模型；消息方式使用上游入口 |
-| `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，Manage 插入新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
-| `client/team-core/actions.js` | 设置、当前 Session 新建请求、后台任务读取及固定的用户终端清理端点；`team-actions.js` 保留上游兼容导出 |
+| `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，私聊目标保留，移除重复新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
+| `client/team-core/actions.js` | 设置、目标、后台任务读取及固定的用户终端清理端点；换段使用上游 `newPart`，删除 `extraNewSession` 客户端动作，`team-actions.js` 保留上游兼容导出 |
 | `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权 |
-| `client/cells.js`、`bot-tasks.js` | 复用增补工具摘要和纯文本消息组件；原生工具节点按连续段只保留一个摘要，历史 ChatRows 合并连续工具行，详情格式见 [tool-display.md](tool-display.md) |
+| `client/cells.js` | 复用增补工具摘要和纯文本消息组件；原生工具节点按连续段只保留一个摘要，历史 ChatRows 合并连续工具行，保留上游原位审批与 `wait_for_script` 卡片，详情格式见 [tool-display.md](tool-display.md) |
 | `app/ui/src/chat-transcript.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；增补步骤／脱敏页保持完整读取，上游普通群聊仍用增量刷新。私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现，保留上游设置懒加载 |
 | `mobile/src/connection.ts` | 只增可选字段，不破坏原状态契约 |
 | `mobile/src/team/link.ts`、`gate.ts` | 发送前手机门禁、增强读取、撤销时拒绝旧回包 |
@@ -86,7 +86,7 @@
 | `mobile/src/screens/Chat.tsx`、`chat/items.tsx` | 一处任务入口、工具／状态行及授权缓存隔离 |
 | `link/src/pairing.ts` | 原公钥匹配后才刷新名称，保留类别与配对时间 |
 
-`manifest.json` 的 `anchor` 保留原接入检查；同一文件的新增接入由可选 `anchors` 逐项验证。新建会话还需语义核对 `runMaintenance`、`startSwitch` 的错误／恢复流程、`save({ required: true })` 的所有权索引、模型／权限应用和 `moveSchedules`；不能仅凭锚点存在断言兼容。
+`manifest.json` 的 `anchor` 保留原接入检查；同一文件的新增接入由可选 `anchors` 逐项验证。换段需语义核对 `recoverNewPart` 的空闲／恢复判断、`startSwitch` 的错误／恢复流程、事务 `stage`／`beforeCommit`／`commit`、模型／权限应用和 `moveSchedules`。调用方校验使用内存函数，不写入持久状态；主 Bot 回执和设备授权必须在原子提交前重验。新段准备、提交或归档失败后释放租约，由上游清理孤立新段或保留恢复标记；不能仅凭锚点存在断言兼容。
 
 `extra-*` 是新增协议，不把 `job_output` 名称、普通聊天文字或“未确认”当作完整工具结果。增强字段仅增强客户端使用，原 `chat`／`steps:true` 等旧调用保留原格式。
 
@@ -104,7 +104,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 主 Bot 管理工具缺失的历史根因见上游 [#2107](https://github.com/Fei-Craft/DS-Bot/issues/2107)、[#2070](https://github.com/Fei-Craft/DS-Bot/pull/2070) 与 [#2123](https://github.com/Fei-Craft/DS-Bot/pull/2123)：Agent 上注册的监听器也可收到其他 Session 的请求。v0.4.0 已改为宿主级 `filterBuiltinTools` 与 `scopeTeamTools`，本增补沿用该实现，不再叠加 0.3.10 的逐 Agent 修补。每轮角色冻结和执行时验权保持上游行为；`bot.packs` 不控制内置 `team-admin`，不能用改团队配置代替修复。
 
-主 Bot 工具复用现有 `cancel`／`whenIdle` 和干净新建流程；v0.4.9 中还要等待 `cancelEffortReplay` 的持久化完成，失败不得返回就绪回执，新建入口用 `effortReplayTurn` 拒绝未结束的重放。`pause_bot` 只暂停当前私聊并给出续接回执，`stop_bot` 沿用上游同时停止当前轮次和任务、静默记录原因的语义。`discard_queued` 默认 `false`，只有显式 `true` 才允许丢弃队列并报告数量；暂停回执绑定调用方、调用会话、目标当前私聊、模型／权限／工作目录和 10 分钟时效，新输入／新轮次会使其失效。同一前台线程的旧私聊仍有 `state.switching` 标记时拒绝再次操作，不误拦独立群聊或后台任务；`handoff_pending` 与 `recovery_verified` 如实反映交接和未验证恢复。
+主 Bot 工具复用现有 `cancel`／`whenIdle`，干净换段统一调用上游 `recoverNewPart(botId, sessionId, { manual: true, clean: true }, check)`；继续等待 `cancelEffortReplay` 的持久化完成，失败不得返回就绪回执，新建入口用 `effortReplayTurn` 拒绝未结束的重放。`pause_bot` 只暂停当前私聊并给出续接回执，`stop_bot` 沿用上游同时停止当前轮次和任务、静默记录原因的语义。`discard_queued` 默认 `false`，只有显式 `true` 才允许丢弃队列并报告数量；暂停回执绑定调用方、调用会话、目标当前私聊、模型／权限／工作目录和 10 分钟时效，新输入／新轮次会使其失效。同一前台线程的旧私聊仍有 `state.switching` 标记时拒绝再次操作，不误拦独立群聊或后台任务；`handoff_pending` 与 `recovery_verified` 如实反映交接和未验证恢复。
 
 服务器扫码名称复用仅电脑本机可调用的 `phone-set`，不新增远程端点。可选 `serverName` 保存在现有 `phone.json`；空值删除覆盖并回退 `hostname()`，读取视图始终提供字符串 `phone.serverName`，旧服务器没有该字段时隐藏编辑入口。上限沿用配对／握手的 64 个 UTF-16 代码单元；名称不参与身份或授权判断，不更新手机已保存的名称。名称保存失败恢复原内存值，已有二维码只更新名称而不另开配对窗口或延长有效期；Tailscale／SSH 直连没有 `browserUri` 时保持缺省，不生成浏览器配对入口。
 
@@ -122,16 +122,16 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 仅收紧 `canOwnAgents` 的能力条件，以新版 Registry 的公开 `turnBoundaryOf` 为保守接管门槛。旧宿主使用既有 `sessionController.create`／`resolveAgent`／`fork`，由原生路径安装并维护选择状态；不通过省略报错字段或全局默认模型替换会话原模型。代价是旧宿主不享有本会话池的空闲卸载。此判断与三份真实 SDK 的恢复／分叉／选择行为一并验证，同步新上游时须重新核对契约。
 
-热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。v0.4.9 的 LLM／工具／Typert 协议 peer 已要求至少 `0.2.2-rc.5`；旧 SDK 专项只验证会话池保护，不承诺整包支持旧 DSH。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
+热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。v0.4.12 的 LLM／工具／Typert 协议 peer 仍要求至少 `0.2.2-rc.5`；旧 SDK 专项只验证会话池保护，不承诺整包支持旧 DSH。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
 
 ## 升级顺序
 
 1. 用户明确选定下一份正式 Release，记录 tag 与完整提交。
 2. 在独立干净目录验证原版插件、link、手机与桌面构建；不要先带入增补。
-3. 比较清单中的 38 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
+3. 比较清单中的 37 个接入文件，优先采用上游已有实现，仅保留明确需求差异；尤其核对 prompt、inbox、归档／卸载、配对、错误事件、PTC 与分页契约。锚点文本相同也不代表语义兼容。
 4. 只移植独立目录和逐个固定接入点。未知协议／任务状态应失败或跳过，不静默猜测。
 5. 更新 `manifest.json`、检查脚本、固定测试及 release workflow 中原版 checkout 的 SHA；重新编号增补／包版本。
-6. 重新生成 `client.js`／`link.js`／`office.js`，运行双方独立验证。若原版失败，优先定位上游／环境；原版成功而增补失败，再定位增补。
+6. 重新生成 `client.js`／`link.js`／`office.js`／`assets/deep-view-rich.js`，运行双方独立验证。若原版失败，优先定位上游／环境；原版成功而增补失败，再定位增补。
 7. 用新 tag 发布 npm `.tgz` 和校验信息，先在数据副本验收，再用于正式数据。
 
 ## 回滚

@@ -304,12 +304,16 @@ const waitKickoffs = async (root, rt, _seenPrompts, sessionIds, label = 'kickoff
   )
 }
 
-test('增补干净新建在暂停目标及准备新段期间保护新旧 Session，完成后释放租约', async t => {
+test('上游换段在暂停目标及准备新段期间保护新旧 Session，归档后仍可读取旧记录', async t => {
   const { root, rt, seenPrompts } = await createRealDshHost(t)
   await rt.load()
   const bot = await rt.createBot({ name: 'Fresh worker', model: 'pool-test/m1' })
   const sid = rt.chatOf(bot.id)
   await waitKickoffs(root, rt, seenPrompts, [sid])
+  const previousText = '换段前确认的记录 BEFORE-PART-412'
+  await sendUser(root, sid, previousText)
+  await settle(() => promptHistory(seenPrompts).some(messages => messages.some(message => message.text.includes(previousText)))
+    && root.agents.get(sid)?.status === 'idle', SETTLE_MS, '换段前用户消息已完成')
   const pauseEntered = Promise.withResolvers()
   const pauseGate = Promise.withResolvers()
   const prepareEntered = Promise.withResolvers()
@@ -326,7 +330,7 @@ test('增补干净新建在暂停目标及准备新段期间保护新旧 Session
     await prepareGate.promise
     return applyPermission(owner, id)
   }
-  const request = rt.extraNewSession({ botId: bot.id, sessionId: sid })
+  const request = rt.recoverNewPart(bot.id, sid, { manual: true, clean: true })
   try {
     await Promise.race([pauseEntered.promise, request.then(() => { throw new Error('新建会话未经过目标暂停步骤') })])
     assert.deepEqual((await rt.evictIdleSessions({ forceIds: [sid] })).evicted, [])
@@ -358,6 +362,15 @@ test('增补干净新建在暂停目标及准备新段期间保护新旧 Session
     assert.ok(root.workspaceRegistry.archivedSessionIds.includes(sid))
     assert.equal(reminder.target.sessionId, freshId)
     assert.equal(reminder.status, 'paused')
+    const fresh = await rt.resolveAgent(freshId)
+    assert.deepEqual(fresh.session.deriveMessages().filter(message => message.role !== 'system'), [], '新段不复制旧对话或摘要')
+    const lookup = rt.teamTools.find(tool => tool.name === 'read_own_chat')
+    const history = await lookup.execute({ view: 'browse', part: 1, after_seq: -1, limit: 20 }, {
+      agent: fresh, name: 'read_own_chat', callId: 'read-previous-part', signal: new AbortController().signal,
+    })
+    assert.match(history, /BEFORE-PART-412/, '换段后模型仍能通过上游工具读回旧段的真实消息')
+    const page = await rt.chatPage(bot.id, { part: 0 })
+    assert.ok(page.items.some(item => item.kind === 'user' && item.text === previousText), '用户历史分页仍能显示旧消息')
     assert.ok((await rt.evictIdleSessions({ forceIds: [freshId] })).evicted.includes(freshId))
   } finally {
     pauseGate.resolve()

@@ -9,10 +9,12 @@ export const BROWSER_ALLOWED = new Set([
   'usage', 'usage-summary', 'run-stats', 'update-check',
   'diagnostics', 'diagnostics-log', 'diagnostics-clear',
   // Chat, group chat, attachments, cards, and safe pending-request cancellations
-  'chat', 'room-chat', 'send', 'stage-image', 'stage-file', 'image', 'markdown-image',
+  'chat', 'room-chat', 'send', 'stage-image', 'stage-file',
+  'stage-upload-start', 'stage-upload-chunk', 'stage-upload-finish', 'stage-upload-abort',
+  'image', 'markdown-image',
   'file-text', 'file-download', 'stop-chat', 'stop-room-work',
   'extra-attachment-open', 'extra-attachment-chunk', 'extra-attachment-send', 'extra-attachment-status', 'extra-attachment-discard',
-  'answer-question', 'dismiss-question', 'view-reply', 'dismiss-view',
+  'answer-question', 'dismiss-question', 'view-reply', 'dismiss-view', 'dismiss-blocked',
   'approval-answer', 'btw-delete', 'secret-cancel', 'connector-request-cancel',
   'resume-work', 'cancel-work', 'resume-room-pause',
   // Bot background tasks
@@ -36,3 +38,13 @@ export const BROWSER_ALLOWED = new Set([
   // Bot browser handoff controls
   'browser-frame', 'browser-takeover', 'browser-give-back', 'browser-stop',
 ])
+
+/**
+ * Whether a device on this platform may call the endpoint. Native platforms (ios,
+ * android, macos, windows) have no browser restriction; on the web only the
+ * allowlisted endpoints pass — everything else is refused fail-closed by the client
+ * gate and the host alike.
+ * @param {string} endpoint
+ * @param {string | undefined} platformOs - the platform's `Platform.OS`
+ */
+export const canCallEndpoint = (endpoint, platformOs) => platformOs !== 'web' || BROWSER_ALLOWED.has(endpoint)

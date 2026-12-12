@@ -84,6 +84,7 @@ test('every window reaches the host model providers, and key changes read the te
   await actions.setProviderKey('deepseek-official', null)
   await actions.addProvider({ provider: 'router', key: 'k' })
   await actions.providerModels({ baseURL: 'https://gateway.example/v1', api: 'openai-completions', key: '' })
+  await actions.testProvider({ provider: 'router', model: 'm1' })
   await actions.removeProvider('router')
   assert.deepEqual(sent, [
     ['providers', undefined],
@@ -91,9 +92,10 @@ test('every window reaches the host model providers, and key changes read the te
     ['provider-key', { provider: 'deepseek-official', value: null }],
     ['provider-add', { provider: 'router', key: 'k' }],
     ['provider-models', { baseURL: 'https://gateway.example/v1', api: 'openai-completions', key: '' }],
+    ['provider-test', { provider: 'router', model: 'm1' }],
     ['provider-remove', { provider: 'router' }],
   ])
-  // Reads (the list and a model discovery) leave the team as it is.
+  // Reads (the list, model discovery and connection tests) leave the team as it is.
   assert.equal(pulls(), 4)
 })
 
@@ -114,13 +116,6 @@ test('Retry after a failed turn asks the host to resume the Bot, with nothing bu
   const { actions, sent, pulls } = bench()
   await actions.resume('chief')
   assert.deepEqual(sent, [['resume', { botId: 'chief' }]])
-  assert.equal(pulls(), 1)
-})
-
-test('增补新建会话传入用户确认的 Session，成功后刷新团队状态', async () => {
-  const { actions, sent, pulls } = bench()
-  await actions.extraNewSession('chief', 'current-part')
-  assert.deepEqual(sent, [['extra-new-session', { botId: 'chief', sessionId: 'current-part' }]])
   assert.equal(pulls(), 1)
 })
 

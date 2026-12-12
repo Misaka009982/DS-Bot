@@ -977,7 +977,7 @@ test('stream-only usage on assistant/message also detects premature window cut-o
 })
 
 
-test('增补新建会话保留身份和设置，旧历史可读，新 Session 不携带旧消息或摘要', async t => {
+test('旧新建入口调用上游换段，保留身份设置和历史索引，不携带旧消息或摘要', async t => {
   const host = await start({ services: { agentPresets: { list: async () => [{ id: 'ptc', name: 'PTC' }] } } })
   t.after(host.stop)
   const bot = host.rt.botOf('b')
@@ -993,8 +993,18 @@ test('增补新建会话保留身份和设置，旧历史可读，新 Session �
   host.ctx.llm.stream = () => { throw new Error('新会话不能请求摘要') }
   const permissions = []
   host.rt.applyPermission = async (owner, id) => { permissions.push([owner.id, id, owner.permission]) }
+  const upstream = host.rt.recoverNewPart
+  const calls = []
+  host.rt.recoverNewPart = (botId, sessionId, options, check) => {
+    calls.push({ botId, sessionId, manual: options.manual, clean: options.clean })
+    return upstream(botId, sessionId, options, check)
+  }
+  const switched = []
+  host.rt.apiEmitGlobal = (type, event) => { if (type === 'bot.part-switched') switched.push(event) }
   const result = await host.call('extra-new-session', { botId: 'b', sessionId: 'b' })
   assert.equal(result.ok, true)
+  assert.deepEqual(calls, [{ botId: 'b', sessionId: 'b', manual: true, clean: true }])
+  assert.deepEqual(switched, [{ botId: 'b', fromSessionId: 'b', toSessionId: 's1', part: 2, reason: 'manual-clean' }])
   assert.deepEqual(result.value, { botId: 'b', sessionId: 's1' })
   const after = host.state().bots.b
   const { sessionId, segments, ...kept } = after
@@ -1007,6 +1017,9 @@ test('增补新建会话保留身份和设置，旧历史可读，新 Session �
   assert.deepEqual(segments.map(segment => segment.sessionId), ['b'])
   assert.equal(segments[0].note, undefined)
   assert.equal(segments[0].fallback, undefined)
+  assert.equal(segments[0].cleanPart, true)
+  assert.equal(host.rt.extraStartFreshPart, undefined)
+  assert.equal(host.rt.extraMoveToFreshPart, undefined)
   assert.deepEqual(host.agentOf('s1').calls, [])
   assert.deepEqual(permissions, [['b', 's1', 'read-only']])
   assert.equal(selected[0].sessionId, 's1')
@@ -1075,7 +1088,7 @@ test('增补新建会话在创建、模型、权限或保存失败时保留原�
       const save = host.rt.save
       let failed = false
       host.rt.save = options => {
-        if (!failed && host.rt.chatOf('b') === 's1') { failed = true; return Promise.reject(new Error('保存失败')) }
+        if (!failed && typeof options?.stage === 'function') { failed = true; return Promise.reject(new Error('保存失败')) }
         return save(options)
       }
     }
@@ -1158,6 +1171,50 @@ test('增补新建会话在提交前重验取消、授权与设置变动，失�
     assert.equal(host.rt.chatOf('b'), 'b')
     assert.equal(host.archived.some(([id]) => id === 'b'), false)
     assert.equal(host.archived.some(([id]) => id === 's1'), true)
+  })
+})
+
+test('上游换段在最终提交前撤权或取消时保留旧段，并释放新旧租约', async t => {
+  for (const stage of ['authorization', 'cancel']) await t.test(stage, async sub => {
+    const host = await start()
+    sub.after(host.stop)
+    let allowed = true
+    const abort = new AbortController()
+    const leases = new Map()
+    const lease = host.rt.withSessionLease
+    host.rt.withSessionLease = (id, fn) => {
+      leases.set(id, (leases.get(id) ?? 0) + 1)
+      return lease(id, fn).finally(() => {
+        const count = leases.get(id) - 1
+        if (count === 0) leases.delete(id)
+        else leases.set(id, count)
+      })
+    }
+    const save = host.rt.save
+    let checked = false
+    host.rt.save = options => {
+      if (typeof options?.stage !== 'function') return save(options)
+      assert.equal(options.syncRename, true, '最终验权与发布指针之间不能再有异步窗口')
+      return save({ ...options, beforeCommit() {
+        checked = true
+        assert.ok(leases.has('b') && leases.has('s1'), '提交前新旧段都受租约保护')
+        if (stage === 'cancel') abort.abort()
+        else allowed = false
+        options.beforeCommit()
+      } })
+    }
+    const result = await host.rt.channelCall('new-part', { botId: 'b', sessionId: 'b', manual: true, clean: true }, abort.signal, {
+      remote: true, authorize: () => allowed ? undefined : { code: 'bot/refused', message: '设备已撤权' },
+    })
+    assert.equal(checked, true)
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'bot/refused')
+    assert.equal(host.rt.chatOf('b'), 'b')
+    assert.equal(host.state().bots.b.sessionId, 'b')
+    assert.equal(host.state().bots.b.segments, undefined)
+    assert.equal(host.archived.some(([id]) => id === 'b'), false)
+    assert.equal(host.archived.some(([id]) => id === 's1'), true)
+    assert.equal(leases.size, 0)
   })
 })
 
@@ -1307,13 +1364,13 @@ test('目标不受上游 Enter 方式限制，停止后仍需显式恢复', asyn
   assert.equal(host.agentOf('b').calls.some(([, message]) => message?.source?.role === 'private-goal'), true)
 })
 
-test('手动新建私聊时保留目标和证据并暂停，不在新会话自动重放', async t => {
+test('上游手动换段保留私聊目标和证据并暂停，不在新段自动重放', async t => {
   const host = await start(); t.after(host.stop)
   const response = await host.call('extra-goal-control', { botId: 'b', sessionId: 'b', action: 'start', objective: '完成报告', acceptance: '报告已核验' })
   assert.equal(response.ok, true)
   const initial = response.value
   await host.tool('bot_goal', { action: 'progress', goal_id: initial.id, revision: initial.revision, progress: '第一部分完成', evidence: '第一部分.md' }, 'b')
-  const fresh = await host.call('extra-new-session', { botId: 'b', sessionId: 'b' })
+  const fresh = await host.call('new-part', { botId: 'b', sessionId: 'b', manual: true, clean: true })
   assert.equal(fresh.ok, true)
   await host.rt.extraGoalTick()
   const goal = host.state().bots.b.extras.goal

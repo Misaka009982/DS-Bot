@@ -135,7 +135,7 @@ export function install(rt) {
         },
       })
       dispatched ||= delivered?.alreadyAdmitted === true
-      if (delivered?.deferred === true || typeof rt.extraConfirmSend === 'function' && !await rt.extraConfirmSend(delivered, entry.sessionId)) {
+      if (delivered?.deferred === true || typeof rt.extraConfirmSend === 'function' && !await rt.extraConfirmSend(delivered, entry.sessionId, signal)) {
         fail('bot/unavailable', '消息尚未确认持久化。')
       }
       entry.status = 'sent'; entry.message = null
