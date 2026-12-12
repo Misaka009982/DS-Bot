@@ -4,7 +4,7 @@ import { DiffIcon, FileIcon, CopyIcon } from '../icons.js'
 import { language } from '../i18n.js'
 import { extraText } from '../../shared/extras/copy.js'
 import { codeFence, codeLanguage } from '../../shared/extras/file-arguments.js'
-import { buildDiffHunks, computeLineDiff, computeLineDiffAsync, isLargeDiff } from '../../../../app/ui/src/myers-diff.js'
+import { buildDiffHunks, computeLineDiff, computeLineDiffAsync, isLargeDiff } from '../../shared/extras/myers-diff.js'
 
 const text = (key, params) => extraText(key, language(), params)
 // 沿用上游文件卡的主题变量、行布局和差异颜色，仅在增补详情内生效。

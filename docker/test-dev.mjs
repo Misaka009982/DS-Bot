@@ -85,10 +85,9 @@ try {
     '--mount', `type=volume,src=${data},dst=/data`,
     '--mount', `type=volume,src=${workspace},dst=/workspace`,
   ]
-  // 与开发 compose 一致：补齐只读上游算法，保留插件副本供重建探针修改。
+  // 插件内已包含共享差异算法，只挂载供重建探针修改的插件副本。
   const sourceMounts = [
     '--mount', `type=bind,src=${plugin},dst=/app/ds-bot`,
-    '--mount', `type=bind,src=${join(root, 'app', 'ui', 'src', 'myers-diff.js')},dst=/app/app/ui/src/myers-diff.js,readonly`,
   ]
   docker([
     'run', '--detach', '--rm', '--name', releaseName, '--network', 'none', ...dataMounts,

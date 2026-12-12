@@ -41,6 +41,7 @@
     { "path": "ds-bot/src/client/index.js", "anchor": "createNativeToolSource(chat, roster)", "anchors": ["inject: toolFace }, ToolCell)"] },
     { "path": "ds-bot/src/client/cells.js", "anchor": "h(NativeTools, {", "anchors": ["groupToolRows(sourceItems, sessionId)", "useExtraToolGroups?.(groups => groups.get(node?.key))"] },
     { "path": "app/ui/src/chat-transcript.js", "anchor": "await extraChatRead(call," },
+    { "path": "app/ui/src/myers-diff.js", "anchor": "from '../../../ds-bot/src/shared/extras/myers-diff.js'" },
     { "path": "app/vite.config.js", "anchor": "['extras/tools.js', lazyTarget('extra-tools-lazy.js')]", "anchors": ["if (target.endsWith('/ds-bot/src/client/dsh-primitives.js')) return primitivesPath"] },
     { "path": "ds-bot/src/client/team-core/pull.js", "anchor": "{ key: 'extras', mode: 'json', fallback: null }" },
     { "path": "mobile/src/connection.ts", "anchor": "extras?: { schema:", "anchors": ["defaults?: { schema:"] },

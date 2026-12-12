@@ -1,4 +1,4 @@
-import { extraChatRead, watchExtraMessages } from '../../../ds-bot/src/client/extras/chat-read.js'
+import { extraChatRead, watchExtraMessages } from '../../../ds-bot/src/client/extras/index.js'
 import { createElement as h, Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { call } from '../../../ds-bot/src/client/api.js'
 import { ChatRows, Shimmer } from '../../../ds-bot/src/client/cells.js'
