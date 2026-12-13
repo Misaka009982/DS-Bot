@@ -49,6 +49,7 @@ import { PluginTail } from './plugin-tail.js'
 import { installHeaderNavigation } from './header-navigation.js'
 import { AssistantCell, TriggerCell, ProfileUpdateCell, TurnProcessCell, Nothing, CellEmpty, TurnTailCell, ToolCell } from './cells.js'
 import { createNativeToolSource } from './extras/tool-groups.js'
+import { createProjectionPrefetch } from './extras/projection-prefetch.js'
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
@@ -199,7 +200,7 @@ export function apply(ctx) {
   const dropPanels = () => ui.set(state => (state.details || state.renaming ? { ...state, details: null, view: 'details', renaming: false, tab: null } : state))
   // Unread marks, reactions, visits and rescued drafts stay synced across windows and pagehide.
   ctx.effect(() => store.attachWindowListeners(window), 'ds-bot: follow other windows and visits')
-  const refreshed = new Set()
+  const projections = createProjectionPrefetch(id => ctx.sessions.refreshProjections?.(id), quietly('refresh projections'))
   const foldWrites = sectionFoldWrites()
   const sessionQueues = createSource(undefined)
   const { pull, reset: resetPull } = createTeamPull({
@@ -222,15 +223,7 @@ export function apply(ctx) {
       for (const [agentId, sessionId] of pendingAgentSession) {
         if (listed[sessionId] !== undefined || indexed.agentOf[sessionId] !== agentId) pendingAgentSession.delete(agentId)
       }
-      const activeIds = new Set([...indexed.bots.map(currentPart), ...indexed.rooms.map(room => room.sessionId ?? room.id)])
-      for (const id of refreshed) {
-        if (!activeIds.has(id)) refreshed.delete(id)
-      }
-      for (const id of activeIds) {
-        if (refreshed.has(id)) continue
-        refreshed.add(id)
-        void Promise.resolve(ctx.sessions.refreshProjections?.(id)).catch(quietly('refresh projections'))
-      }
+      projections.update(new Set([...indexed.bots.map(currentPart), ...indexed.rooms.map(currentPart)]))
     },
   })
 
@@ -273,7 +266,12 @@ export function apply(ctx) {
     const wake = () => { if (!document.hidden) { unchanged = 0; void loop() } }
     document.addEventListener('visibilitychange', wake)
     void loop()
-    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', wake) }
+    return () => {
+      stopped = true
+      projections.dispose()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
   }, 'ds-bot: roster poll')
 
   // Plugin, DSH, and DS Bot app update polling + actions live in team-core.
@@ -1452,6 +1450,7 @@ export function apply(ctx) {
       setPlain(plain)
       if (plain) dropPanels()
       if (main === previous) return
+      projections.prioritize(main)
       const before = previous
       previous = main
       const ours = expected !== null && main === expected
