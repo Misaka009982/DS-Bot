@@ -18,7 +18,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { createRuntime } from '../index.js'
-import { SOURCE_KIND } from '../src/host/constants.js'
+import { SESSION_IDLE_UNLOAD_MS, SOURCE_KIND } from '../src/host/constants.js'
 
 const SessionPersistence = typeof Jsonl.apply === 'function' ? Jsonl : Jsonl.default
 
@@ -446,6 +446,36 @@ test('增补主 Bot 暂停工具在解析目标期间持有租约，回执返回
     rt.resolveAgent = resolve
     await request.catch(() => {})
   }
+})
+
+test('会话池按会话独立计时，空闲达到上游默认阈值才卸载，冷读取不唤醒', async t => {
+  // 跳过夹具的 60 秒覆盖，使用会话池自身的默认值。测试手动触发同一轮扫描。
+  const { root, rt, teamDir } = await createRealDshHost(t, { idleUnloadMs: null, sessionIdleSweepMs: 60_000 })
+  await rt.load()
+  assert.equal(rt.sessionPoolStats().idleUnloadMs, SESSION_IDLE_UNLOAD_MS)
+  const { sessionId: first } = await rt.createManagedSession({ cwd: teamDir })
+  const { sessionId: second } = await rt.createManagedSession({ cwd: teamDir })
+  const now = Date.now()
+  const cutoff = now - SESSION_IDLE_UNLOAD_MS
+  rt.touchSession(first, cutoff + 1)
+  rt.touchSession(second, cutoff)
+  const clock = t.mock.method(Date, 'now', () => now)
+  try {
+    await rt.withSessionLease(second, async () => {})
+    assert.deepEqual((await rt.evictIdleSessions()).evicted, [], '提前 1 毫秒仍应保留，另一会话刚结束操作')
+    rt.touchSession(first, cutoff)
+    assert.deepEqual((await rt.evictIdleSessions()).evicted, [first])
+  } finally {
+    clock.mock.restore()
+  }
+  assert.equal(root.agents.get(first), undefined)
+  assert.equal(root.sessions.get(first), undefined)
+  assert.equal(root.workspaceRegistry.archivedSessionIds.includes(first), false)
+  assert.equal((await rt.readSessionHeader(first))?.id, first)
+  assert.equal(root.agents.get(first), undefined)
+  assert.ok(root.agents.get(second))
+  assert.equal((await rt.resolveAgent(first)).id, first)
+  assert.deepEqual((await rt.evictIdleSessions()).evicted, [], '新唤醒的会话重新计时')
 })
 
 test('real DSH SessionController: idle Bots, groups, and forked tasks automatically unload to 0 live Agents and transparently resume with full history', async (t) => {

@@ -1,6 +1,6 @@
 # dsh-skins 背景与透明度适配
 
-本适配用于 **DSH Web／DSH Desktop 内启用的 DS-Bot 插件界面**。它在 `feat/dsh-skins-background` 分支开发，未纳入已验证的 `1.12.0` 发布候选 `8efa970c5`；当前只交付源码和静态核对结果，生成客户端、运行回归及实际界面验收尚未执行。
+增补 `1.12.0` 为 **DSH Web／DSH Desktop 内启用的 DS-Bot 插件界面** 增加了此适配。dsh-skins 需单独安装，DS-Bot 只读取当前窗口已生效的皮肤标记和主题令牌。
 
 ## 使用行为
 

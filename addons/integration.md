@@ -22,7 +22,7 @@
 | 工作区、终端及委派 | 上游桌面实现及本机端点边界保持原样；额外目录新增按 Session 的原生写授权，远程资源仍使用真实父子归属、受限根和逐设备读写授权 |
 | 群聊 API 与私密信息 | 采用 v0.4.7 的编排轮次／跨段结算与匿名密钥投影，移除旧 `api/runs.js` 补丁；增补日志、工具详情、修改和嵌套委派同步套用所属群的投影，不暴露 `vault_shell` 参数 |
 | 记忆模型及开关 | 采用上游自动回顾的开关、取消和冷读取；增补 `memoryModel` 统一覆盖回顾／整理／摘要／学习及本地 CLI 辅助请求，优先于上游 `memoryReviewModel`，省略默认思考档位，失败不回退。清除统一配置后恢复上游路线 |
-| 会话内存 | DSH 新版 Registry 提供 `turnBoundaryOf` 时，采用上游 `sessionPool` 管理空闲卸载与透明恢复；旧版交由宿主 `sessionController` 创建／恢复／分叉，避免误装新版模型选择钩子。历史仍走冷读取，增补多步异步操作继续持有租约 |
+| 会话内存 | 支持新版 Registry 等宿主能力时由上游 `sessionPool` 持有会话，沿用上游空闲卸载阈值（v0.4.12 默认 5 分钟）、冷读取、租约、保活和按需恢复。旧版仍交由宿主 `sessionController` 创建／恢复／分叉。DSH 客户端按窗口对团队会话的状态预取限流 |
 | 学习提案 | 复用上游提案内容、结算与批准／拒绝入口；保留用户要求的独立设备开关，并在执行前重新校验授权 |
 
 ## 独立模块
@@ -43,6 +43,7 @@
 | `ds-bot/src/host/extras/delegations.js` | 基于 DSH 持久父子目录、实际子会话与结算事件的只读委派；协议见 [delegations.md](delegations.md) |
 | `ds-bot/src/host/extras/resources.js`、`terminals.js`、`workspace.js`、`tool-changes.js` | 设备资源授权／短期句柄、真实用户 PTY、受限文件与实际修改记录；协议见 [resources.md](resources.md) |
 | `ds-bot/src/shared/extras/` | 纯文本脱敏、增补文案与服务器配对名称校验／二维码元数据更新 |
+| `ds-bot/src/client/extras/projection-prefetch.js` | 各轮团队刷新共用两个预取名额。只排当前段的 ID，主视图优先，换段移除旧段的排队请求，卸载停止派发。已发出的共享读取交由 DSH 管理 |
 | `ds-bot/src/client/extras/` | 电脑设置、设备授权、折叠工具与消息读取适配；`index.js` 仅导出轻量聊天读取，工具视图由独立公共入口 `tool-views.js` 按需加载；网页文件参数由 `file-tools.js` 呈现，`file-arguments.js` 只解释完整参数 |
 | `ds-bot/src/client/extras/dsh-skins.js` | DSH 内活动皮肤的背景优先级和表面令牌映射，不复制皮肤资源或修改保存设置；契约与范围见 [dsh-skins.md](dsh-skins.md) |
 | `ds-bot/src/shared/extras/myers-diff.js`、`app/ui/src/myers-diff.js` | 将固定上游的纯差异算法原样提取到共享目录，桌面旧路径仅转导出；插件不再反向依赖桌面目录，开发容器只需原有插件挂载 |
@@ -52,7 +53,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件（88 个唯一锚点，含未发布的 dsh-skins 接线）；移除上游已退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件（92 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -78,7 +79,7 @@
 | `client/settings.js` | 通用 → 基础插入默认归档开关，高级插入按服务器能力门控的独立记忆模型；消息方式使用上游入口 |
 | `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，私聊目标保留，移除重复新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
 | `client/team-core/actions.js` | 设置、目标、后台任务读取及固定的用户终端清理端点；换段使用上游 `newPart`，删除 `extraNewSession` 客户端动作，`team-actions.js` 保留上游兼容导出 |
-| `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权。`index.js` 另外接入活动 dsh-skins：暂停 Bot 背景绘制、释放宿主令牌覆盖、观察热切换和无事件卸载，恢复时沿用上游主题 |
+| `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源。插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权。`index.js` 在 `onHydrated` 更新预取队列，按 `retainedBy.mainView` 调整顺序，随团队轮询清理。活动 dsh-skins 接管背景时暂停 Bot 背景绘制、释放宿主令牌覆盖，观察热切换和无事件卸载以恢复上游主题 |
 | `client/cells.js` | 复用增补工具摘要和纯文本消息组件；原生工具节点按连续段只保留一个摘要，历史 ChatRows 合并连续工具行，保留上游原位审批与 `wait_for_script` 卡片，详情格式见 [tool-display.md](tool-display.md) |
 | `app/ui/src/chat-transcript.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；增补步骤／脱敏页保持完整读取，上游普通群聊仍用增量刷新。私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现，保留上游设置懒加载 |
 | `app/ui/src/myers-diff.js` | 保留上游公开算法导出，统一转到共享目录；模块边界清单只登记增补公共入口及共享算法，内部组件继续禁止直连 |

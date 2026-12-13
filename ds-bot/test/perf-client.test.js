@@ -161,7 +161,7 @@ async function loadClientModule(entry, extraGlobals = {}, reactOverrides = {}) {
   }
 }
 
-async function bootClientIndex({ rpc, dsBotApp, storage = makeStorage(), initialSessions = {} } = {}) {
+async function bootClientIndex({ rpc, dsBotApp, storage = makeStorage(), initialSessions = {}, refreshProjections = async () => {} } = {}) {
   const dom = new JSDOM('<!doctype html><head></head><body><div id="root"></div></body>', { url: 'http://localhost/' })
   const { window } = dom
   const { document } = window
@@ -243,7 +243,7 @@ async function bootClientIndex({ rpc, dsBotApp, storage = makeStorage(), initial
       list: sessionsList,
       fork: async () => 'forked-session',
       refresh: async () => {},
-      refreshProjections: async () => {},
+      refreshProjections,
       binding: () => undefined,
     },
   }
@@ -1053,6 +1053,48 @@ test('bot-browsers handles change.live=false without overwriting live or calling
 // - agent-fork cleanup (no orphan interval) & cross-tab storage polling activation
 // - #1967 avatar-refs pull loop does not advance `since` on transient error
 // - installMentions identical-length PNG IEND trailer update
+
+test('团队投影预取最多并发两项，优先当前聊天，换段和卸载时清掉过时请求', async () => {
+  const calls = []
+  const gates = new Map()
+  let revision = 1
+  const app = await bootClientIndex({
+    initialSessions: { focus: { id: 'focus', retainedBy: { mainView: 1 } } },
+    rpc: async endpoint => endpoint === 'state' ? {
+      revision, modelsKey: 'm1',
+      // 旧段排在第二次刷新新增的聊天前面，漏清理时会抢到下一个读取名额。
+      bots: (revision === 1 ? ['a', 'focus'] : ['a', 'focus', 'b', 'c', 'd']).map(id => ({ id, name: id })),
+      rooms: [{ id: 'room', sessionId: revision === 1 ? 'old' : 'fresh', name: 'Team', members: ['a', 'focus'] }],
+    } : {},
+    refreshProjections(id) {
+      calls.push(id)
+      const gate = Promise.withResolvers()
+      gates.set(id, gate)
+      return gate.promise
+    },
+  })
+  try {
+    await tick()
+    assert.deepEqual(calls, ['focus', 'a'])
+    revision += 1
+    app.document.dispatchEvent(new app.window.Event('visibilitychange'))
+    await tick()
+    assert.deepEqual(calls, ['focus', 'a'], '重复加载团队时共享并发上限')
+    app.sessionsList.set({ byId: { fresh: { id: 'fresh', retainedBy: { mainView: 1 } } } })
+    gates.get('a').reject(new Error('读取失败'))
+    await tick()
+    assert.deepEqual(calls, ['focus', 'a', 'fresh'], '单项失败后继续，优先切换后的当前段')
+    gates.get('focus').resolve()
+    gates.get('fresh').resolve()
+    await tick()
+    assert.deepEqual(calls, ['focus', 'a', 'fresh', 'b', 'c'], '旧段已移出队列，新聊天各读一次')
+  } finally {
+    await app.dispose()
+    for (const gate of gates.values()) gate.resolve()
+    await tick()
+  }
+  assert.deepEqual(calls, ['focus', 'a', 'fresh', 'b', 'c'], '卸载后不能再启动剩余预取')
+})
 
 test('index.js computer-cursor-wait 2s error backoff is NOT broken by unrelated roster updates and cancels cleanly on dispose', async () => {
   let cursorCalls = 0
