@@ -1177,7 +1177,8 @@ test('dsh-skins 在插件前后加载、热切换和无事件卸载时正确交�
         await Promise.resolve()
       }
       const activeTokens = () => host.calls.themeOverrides.filter(entry => entry.id === 'ds-bot' && !entry.released)
-      const look = () => document.querySelector('style[data-dsh-bot="appearance"]')?.textContent ?? ''
+      const styleOf = tag => [...document.querySelectorAll('style')].find(style => style.dataset.dshBot === tag)
+      const look = () => styleOf('appearance')?.textContent ?? ''
       const announce = id => window.dispatchEvent(new window.CustomEvent('dsh-skins:active-changed', { detail: id }))
       let fiber
       try {
@@ -1251,8 +1252,8 @@ test('dsh-skins 在插件前后加载、热切换和无事件卸载时正确交�
         announce('openbmc')
         await flushFrames()
         assert.equal(host.calls.themeOverrides.length, callsAfterDispose)
-        assert.equal(document.querySelector('style[data-dsh-bot="theme"]'), null)
-        assert.equal(document.querySelector('style[data-dsh-bot="appearance"]'), null)
+        assert.equal(styleOf('theme'), undefined)
+        assert.equal(styleOf('appearance'), undefined)
       } finally {
         await fiber?.dispose()
         await host.root.fiber.dispose()
