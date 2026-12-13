@@ -20,6 +20,7 @@ import { themeCss, shellTokens, surfaceColors, registry, registerShape, register
 import { appearanceCss, backgroundShown, disposePictureCache, effectiveBackground, onSafeAppearance, pictureUrl, safeAppearance, setPinnedPicture, userCss, watchSafeAppearance } from './appearance.js'
 import { dshAppearanceCss } from './appearance-dsh.js'
 import { readSkinSurfaceVars, writeSkinSurfaceVars } from './skin.js'
+import { DSH_SKIN_ATTRIBUTES, DSH_SKIN_CSS, DSH_SKIN_EVENT, dshSkinAppearance, hasDshSkin } from './extras/dsh-skins.js'
 import { MENTION_ORIGIN, currentPart } from './text.js'
 import { createEarlierContinuation, jumpToMessageThroughHistory, messageJumpTarget, sessionHistoryPaging } from './message-jump.js'
 import { SHELL_CSS, CONVERSATION_CSS, botOwnCss, installStyles, installLastStyles, installCompiledStyles, RETURN_TOKENS } from './styles.js'
@@ -384,18 +385,23 @@ export function apply(ctx) {
     let releaseTokens = null
     let activeTheme = null
     const pictureOwner = {}
-    // A third-party skin's glass sliders change DSH's background tokens; the surfaces
-    // follow them through --bt-skin-*, and nothing is set while the tokens are opaque.
-    // DS Bot's own background sets the panes itself (appearance.js); the skin bridge then stays out.
+    // dsh-skins 持有自己的背景和令牌；其他皮肤继续使用上游透明度桥。
     let ownBackground = false
-    const skin = writeSkinSurfaceVars(document, () => (activeTheme === null || ownBackground ? {} : readSkinSurfaceVars(document, activeTheme)))
-    let skinRaf = 0
-    const scheduleSkin = () => {
-      if (skinRaf) return
-      if (typeof requestAnimationFrame === 'function') skinRaf = requestAnimationFrame(() => { skinRaf = 0; skin.apply() })
+    let dshSkin = false
+    let disposed = false
+    const skin = writeSkinSurfaceVars(document, () => (activeTheme === null || ownBackground || dshSkin ? {} : readSkinSurfaceVars(document, activeTheme)))
+    const refreshSkin = () => {
+      if (disposed) return
+      if (hasDshSkin(document) !== dshSkin) render()
       else skin.apply()
     }
-    const offTheme = ctx.on('theme/change', () => skin.apply())
+    let skinRaf = 0
+    const scheduleSkin = () => {
+      if (disposed || skinRaf) return
+      if (typeof requestAnimationFrame === 'function') skinRaf = requestAnimationFrame(() => { skinRaf = 0; refreshSkin() })
+      else refreshSkin()
+    }
+    const offTheme = ctx.on('theme/change', scheduleSkin)
     const isTitleOnly = (record) => {
       const target = record.target
       const el = target?.nodeType === 1 ? target : target?.parentElement
@@ -413,29 +419,31 @@ export function apply(ctx) {
       scheduleSkin()
     }) : null
     if (observer !== null) {
-      observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'data-ds-dark-theme'] })
+      observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'data-ds-dark-theme', ...DSH_SKIN_ATTRIBUTES] })
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] })
       observer.observe(document.head, { childList: true, subtree: true, characterData: true })
     }
     const render = () => {
+      if (disposed) return
       const snapshot = roster.getSnapshot()
       const prefs = snapshot.ready ? snapshot.prefs ?? {} : savedPrefs
       const themes = themesOf(prefs)
       const id = themes[prefs.theme] ? prefs.theme : 'deepseek'
-      // The open chat's own background, over the team's (docs/plans/2026-11-21-appearance.md).
       const open = shownSessionId()
       const chat = open === undefined ? undefined : snapshot.byId?.[open] ?? snapshot.roomsById?.[open]
       const safe = safeAppearance()
-      const shownBackground = effectiveBackground(prefs.appearance, chat?.background, safe)
+      dshSkin = hasDshSkin(document)
+      const backgroundOptions = dshSkinAppearance(prefs.appearance, chat?.background, dshSkin)
+      const shownBackground = effectiveBackground(backgroundOptions.appearance, backgroundOptions.background, safe)
       setPinnedPicture(pictureOwner, shownBackground?.kind === 'image' ? shownBackground.image : undefined)
       const lookCss = [
-        appearanceCss({ appearance: prefs.appearance, theme: themes[id], background: chat?.background, pictureUrl: picture => pictureUrl(picture, call, render), safe, user: false }),
+        appearanceCss({ ...backgroundOptions, theme: themes[id], pictureUrl: picture => pictureUrl(picture, call, render), safe, user: false }),
         dshAppearanceCss({ appearance: prefs.appearance, fonts: false }),
       ].filter(Boolean).join('\n')
       if (look.textContent !== lookCss) look.textContent = lookCss
       const mine = userCss(prefs.appearance, safe)
       if (userSheet.textContent !== mine) userSheet.textContent = mine
-      const through = backgroundShown({ appearance: prefs.appearance, background: chat?.background, pictureUrl: picture => pictureUrl(picture, call, render), safe })
+      const through = backgroundShown({ ...backgroundOptions, pictureUrl: picture => pictureUrl(picture, call, render), safe })
       ownBackground = through
       const accent = isHex(prefs.accent) ? prefs.accent : undefined
       const motion = prefs.motion === 'quiet' || prefs.motion === 'lively' ? prefs.motion : 'normal'
@@ -443,7 +451,7 @@ export function apply(ctx) {
       const effects = effectsOf(prefs)
       const width = widthOf(prefs)
       const flatWidth = flatWidthOf(prefs)
-      const next = `${id}|${JSON.stringify(themes[id])}|${accent ?? ''}|${motion}|${layout}|${effects}|${width}|${flatWidth}|${through}|${registry.getSnapshot()}`
+      const next = `${id}|${JSON.stringify(themes[id])}|${accent ?? ''}|${motion}|${layout}|${effects}|${width}|${flatWidth}|${through}|${dshSkin}|${registry.getSnapshot()}`
       if (next === key) return
       key = next
       if (document.body.dataset.btMotion !== motion) document.body.dataset.btMotion = motion
@@ -454,14 +462,15 @@ export function apply(ctx) {
       if (document.body.style.getPropertyValue('--bt-msg-w') !== msgW) document.body.style.setProperty('--bt-msg-w', msgW)
       const flatW = String(flatWidth / 100)
       if (document.body.style.getPropertyValue('--bt-flat-w') !== flatW) document.body.style.setProperty('--bt-flat-w', flatW)
-      style.textContent = themeCss(themes[id], accent) + dshThemeCss(themes[id])
+      style.textContent = themeCss(themes[id], accent) + dshThemeCss(themes[id]) + '\n' + DSH_SKIN_CSS
       activeTheme = themes[id]
-      skin.apply()
       const release = releaseTokens
-      releaseTokens = ctx.theme.overrideTokens('ds-bot', shellTokens(themes[id], through ? surfaceColors(themes[id]) : undefined))
+      releaseTokens = dshSkin ? null : ctx.theme.overrideTokens('ds-bot', shellTokens(themes[id], through ? surfaceColors(themes[id]) : undefined))
       if (typeof release === 'function') release()
+      skin.apply()
     }
     render()
+    window.addEventListener(DSH_SKIN_EVENT, refreshSkin)
     const offRoster = roster.subscribe(render)
     const offRegistry = registry.subscribe(render)
     const offShown = ctx.sessions.list.subscribe(render)
@@ -471,6 +480,8 @@ export function apply(ctx) {
     })
     const stopSafe = watchSafeAppearance()
     return () => {
+      disposed = true
+      window.removeEventListener(DSH_SKIN_EVENT, refreshSkin)
       offRoster()
       offRegistry()
       offShown()

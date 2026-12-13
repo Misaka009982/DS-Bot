@@ -38,7 +38,7 @@
     { "path": "ds-bot/src/client/phone-page.js", "anchor": "h(DeviceMessages, {", "anchors": ["h(DeviceLearning, {", "h(PhoneServerName, {", "h(DeviceResources, {", "h(UserTerminals, {"] },
     { "path": "ds-bot/src/client/command-actions.js", "anchor": "const privateGoal = sessionId =>" },
     { "path": "ds-bot/src/client/team-core/actions.js", "anchor": "extraSetBot:", "anchors": ["extraGoalControl:", "extraSetDefaults:", "extraUserTerminals:", "extraCloseTerminal:"] },
-    { "path": "ds-bot/src/client/index.js", "anchor": "createNativeToolSource(chat, roster)", "anchors": ["inject: toolFace }, ToolCell)"] },
+    { "path": "ds-bot/src/client/index.js", "anchor": "createNativeToolSource(chat, roster)", "anchors": ["inject: toolFace }, ToolCell)", "from './extras/dsh-skins.js'", "const backgroundOptions = dshSkinAppearance(prefs.appearance, chat?.background, dshSkin)", "releaseTokens = dshSkin ? null : ctx.theme.overrideTokens"] },
     { "path": "ds-bot/src/client/cells.js", "anchor": "h(NativeTools, {", "anchors": ["groupToolRows(sourceItems, sessionId)", "useExtraToolGroups?.(groups => groups.get(node?.key))"] },
     { "path": "app/ui/src/chat-transcript.js", "anchor": "await extraChatRead(call," },
     { "path": "app/ui/src/myers-diff.js", "anchor": "from '../../../ds-bot/src/shared/extras/myers-diff.js'" },

@@ -44,6 +44,7 @@
 | `ds-bot/src/host/extras/resources.js`、`terminals.js`、`workspace.js`、`tool-changes.js` | 设备资源授权／短期句柄、真实用户 PTY、受限文件与实际修改记录；协议见 [resources.md](resources.md) |
 | `ds-bot/src/shared/extras/` | 纯文本脱敏、增补文案与服务器配对名称校验／二维码元数据更新 |
 | `ds-bot/src/client/extras/` | 电脑设置、设备授权、折叠工具与消息读取适配；`index.js` 仅导出轻量聊天读取，工具视图由独立公共入口 `tool-views.js` 按需加载；网页文件参数由 `file-tools.js` 呈现，`file-arguments.js` 只解释完整参数 |
+| `ds-bot/src/client/extras/dsh-skins.js` | DSH 内活动皮肤的背景优先级和表面令牌映射，不复制皮肤资源或修改保存设置；契约与范围见 [dsh-skins.md](dsh-skins.md) |
 | `ds-bot/src/shared/extras/myers-diff.js`、`app/ui/src/myers-diff.js` | 将固定上游的纯差异算法原样提取到共享目录，桌面旧路径仅转导出；插件不再反向依赖桌面目录，开发容器只需原有插件挂载 |
 | `app/ui/src/lazy-client/extra-tools-lazy.js` | 复用桌面已有的可重试分块加载，工具详情不进入首屏必需 JS；插件单包入口不变 |
 | `mobile/src/extras/` | 手机安全开关、工具详情、待办与后台任务阅读 |
@@ -51,7 +52,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件（85 个唯一锚点）；移除上游已退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 38 个固定接入文件（88 个唯一锚点，含未发布的 dsh-skins 接线）；移除上游已退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -77,7 +78,7 @@
 | `client/settings.js` | 通用 → 基础插入默认归档开关，高级插入按服务器能力门控的独立记忆模型；消息方式使用上游入口 |
 | `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，私聊目标保留，移除重复新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
 | `client/team-core/actions.js` | 设置、目标、后台任务读取及固定的用户终端清理端点；换段使用上游 `newPart`，删除 `extraNewSession` 客户端动作，`team-actions.js` 保留上游兼容导出 |
-| `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权 |
+| `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源；插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权。`index.js` 另外接入活动 dsh-skins：暂停 Bot 背景绘制、释放宿主令牌覆盖、观察热切换和无事件卸载，恢复时沿用上游主题 |
 | `client/cells.js` | 复用增补工具摘要和纯文本消息组件；原生工具节点按连续段只保留一个摘要，历史 ChatRows 合并连续工具行，保留上游原位审批与 `wait_for_script` 卡片，详情格式见 [tool-display.md](tool-display.md) |
 | `app/ui/src/chat-transcript.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；增补步骤／脱敏页保持完整读取，上游普通群聊仍用增量刷新。私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现，保留上游设置懒加载 |
 | `app/ui/src/myers-diff.js` | 保留上游公开算法导出，统一转到共享目录；模块边界清单只登记增补公共入口及共享算法，内部组件继续禁止直连 |

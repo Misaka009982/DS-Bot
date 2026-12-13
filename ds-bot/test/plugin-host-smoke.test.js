@@ -522,8 +522,9 @@ async function createStrictClientHost(t, {
   class MockThemeService extends Service {
     constructor(ctx) { super(ctx, 'theme') }
     overrideTokens(id, tokens) {
-      calls.themeOverrides.push({ id, count: Object.keys(tokens ?? {}).length })
-      return () => {}
+      const entry = { id, count: Object.keys(tokens ?? {}).length, tokens, released: false }
+      calls.themeOverrides.push(entry)
+      return () => { entry.released = true }
     }
   }
 
@@ -1150,6 +1151,114 @@ test('built client.js mounts cleanly on strict split-service DSH host (#2383/#23
   } finally {
     await host.root.fiber.dispose()
     domEnv.dispose()
+  }
+})
+
+test('dsh-skins 在插件前后加载、热切换和无事件卸载时正确交还背景与令牌', async (t) => {
+  for (const skinFirst of [false, true]) {
+    await t.test(skinFirst ? '皮肤先加载' : 'Bot 先加载', async (t) => {
+      const payload = sampleRosterPayload()
+      payload.prefs.appearance = { radius: 50, background: { kind: 'color', color: '#203040' } }
+      payload.bots[0].background = { kind: 'color', color: '#506070' }
+      const original = JSON.stringify(payload)
+      const env = installDomGlobals(t, { statePayload: payload })
+      const { document, window } = env
+      const host = await createStrictClientHost(t)
+      const rafs = new Map()
+      let frame = 0
+      globalThis.requestAnimationFrame = callback => { rafs.set(++frame, callback); return frame }
+      globalThis.cancelAnimationFrame = id => { rafs.delete(id) }
+      const flushFrames = async () => {
+        // 等待真实 MutationObserver，然后只执行这一批；新一轮保留到下一帧。
+        await Promise.resolve()
+        const pending = [...rafs.values()]
+        rafs.clear()
+        for (const callback of pending) callback(0)
+        await Promise.resolve()
+      }
+      const activeTokens = () => host.calls.themeOverrides.filter(entry => entry.id === 'ds-bot' && !entry.released)
+      const look = () => document.querySelector('style[data-dsh-bot="appearance"]')?.textContent ?? ''
+      const announce = id => window.dispatchEvent(new window.CustomEvent('dsh-skins:active-changed', { detail: id }))
+      let fiber
+      try {
+        window.localStorage.setItem('dsh-skins:active', 'openbmc')
+        // 残留 API／保存值不能让已经卸载的皮肤继续占用背景。
+        window.__DSH_SKINS__ = { active: () => 'openbmc' }
+        if (skinFirst) document.body.setAttribute('data-dsh-openbmc-skin', '')
+        const built = loadBuiltClientBundle(window)
+        fiber = await host.root.plugin({ name: 'ds-bot', inject: built.inject, apply: built.apply })
+        const sidebar = host.slots.entries('sidebar.workspaces')[0].options.inject()
+        if (!sidebar.hooks.roster.getSnapshot().ready) {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => { off(); reject(new Error('团队状态未就绪')) }, 5000)
+            const off = sidebar.hooks.roster.subscribe(() => {
+              if (!sidebar.hooks.roster.getSnapshot().ready) return
+              clearTimeout(timer)
+              off()
+              resolve()
+            })
+          })
+        }
+        await flushFrames()
+        assert.deepEqual(host.calls.fiberErrors, [])
+        if (skinFirst) {
+          assert.doesNotMatch(look(), /::before|::after|--bt-skin-/)
+          assert.equal(activeTokens().length, 0)
+        } else {
+          assert.match(look(), /background:#506070/)
+          assert.equal(activeTokens().length, 1)
+          // 其他皮肤留下的内联透明度不能压过新的 dsh-skins CSS 变量。
+          document.body.style.setProperty('--bt-skin-main', '#fcfcfcb3')
+          document.body.setAttribute('data-dsh-openbmc-skin', '')
+          announce('openbmc')
+        }
+        assert.doesNotMatch(look(), /::before|::after|--bt-skin-/)
+        assert.match(look(), /--bt-r:0\.5/)
+        assert.equal(activeTokens().length, 0)
+        assert.equal(document.body.style.getPropertyValue('--bt-skin-main'), '')
+
+        document.body.removeAttribute('data-dsh-openbmc-skin')
+        document.body.setAttribute('data-dsh-uefi-harness', '')
+        announce('uefi-harness')
+        document.body.style.setProperty('--dsw-alias-bg-base', 'rgba(23,18,45,0.2)')
+        await flushFrames()
+        assert.equal(activeTokens().length, 0)
+        assert.doesNotMatch(look(), /::before|::after/)
+        const overrides = host.calls.themeOverrides.length
+        host.sessionList.set(previous => ({ ...previous }))
+        await flushFrames()
+        assert.equal(host.calls.themeOverrides.length, overrides, '刷新会话不能重新抢占皮肤令牌')
+
+        // runtime.apply 的 disposer 不派发 active-changed，必须由挂载标记恢复。
+        document.body.removeAttribute('data-dsh-uefi-harness')
+        await flushFrames()
+        assert.match(look(), /background:#506070/)
+        assert.equal(activeTokens().length, 1)
+        document.body.setAttribute('data-dsh-meirenzhi-skin', '')
+        announce('meirenzhi')
+        assert.equal(activeTokens().length, 0)
+        document.body.removeAttribute('data-dsh-meirenzhi-skin')
+        announce('official')
+        assert.match(look(), /background:#506070/)
+        assert.equal(activeTokens().length, 1)
+        assert.equal(JSON.stringify(payload), original, '保存的团队和聊天背景保持不变')
+        assert.equal(env.apiCalls.some(call => call.endpoint === 'set-prefs' || call.endpoint === 'set-chat-background'), false)
+
+        await fiber.dispose()
+        assert.equal(activeTokens().length, 0)
+        const callsAfterDispose = host.calls.themeOverrides.length
+        document.body.setAttribute('data-dsh-openbmc-skin', '')
+        announce('openbmc')
+        await flushFrames()
+        assert.equal(host.calls.themeOverrides.length, callsAfterDispose)
+        assert.equal(document.querySelector('style[data-dsh-bot="theme"]'), null)
+        assert.equal(document.querySelector('style[data-dsh-bot="appearance"]'), null)
+      } finally {
+        await fiber?.dispose()
+        await host.root.fiber.dispose()
+        env.dispose()
+      }
+    })
   }
 })
 
