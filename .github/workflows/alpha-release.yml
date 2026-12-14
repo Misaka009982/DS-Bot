@@ -1,9 +1,6 @@
 name: Alpha Release
 
-# Twice-daily semantic Alpha pre-release built from dev at 02:00 UTC (10:00 CST) and
-# 10:30 UTC (18:30 CST). Replaces the unversioned rolling nightly tag so desktop, mobile,
-# and plugin users on the Alpha channel get real in-app automatic updates without touching
-# stable users (`Latest` and `main` are never modified here).
+# 增补仓库没有上游的滚动 dev 分支，Alpha 仅保留手动入口。
 #
 # Exits early with zero wasted runner minutes when dev has no new commits since the last
 # Alpha release (or since main when no Alpha has been cut yet). Versions are stamped onto
@@ -14,9 +11,6 @@ name: Alpha Release
 # `release.yml` on npmjs.com: package ds-bot → Settings → Trusted Publisher → GitHub Actions.
 
 on:
-  schedule:
-    - cron: '0 2 * * *'
-    - cron: '30 10 * * *'
   workflow_dispatch:
     inputs:
       force:

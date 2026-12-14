@@ -1,14 +1,11 @@
 name: Test
 
+# 增补仓库仅手动验证候选版本，保留其他目标分支的检查。
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
-  schedule:
-    # Daily full cross-platform verification at 19:00 UTC (03:00 +08:00) targeting dev
-    # so Windows, Node 22, browser tests and Docker (:dev) stay verified. Caches remain
-    # read-only on schedule so dev code never writes into main's release cache scope.
-    - cron: '0 19 * * *'
+    branches-ignore: [main]
   workflow_dispatch:
     inputs:
       ref:

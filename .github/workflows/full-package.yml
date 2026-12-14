@@ -2,6 +2,7 @@ name: Full Package (on label)
 
 on:
   pull_request:
+    branches-ignore: [main]
     types: [labeled]
 
 permissions:

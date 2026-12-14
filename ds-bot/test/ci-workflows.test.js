@@ -206,7 +206,15 @@ describe('CI workflow separation and path classification', () => {
     assert.equal(cutReleaseWf.name, 'Cut Release')
     assert.equal(triageWf.permissions.contents, 'read')
     assert.ok(pkgWf.on.workflow_call?.inputs?.force_full)
-    assert.deepEqual(pkgWf.on.push.branches, ['main'])
+    // 增补仓库仅在发布前按需运行完整验证，禁止同步上游时重新带回每日构建。
+    assert.deepEqual(testWf.on.push.branches, ['dev'])
+    assert.equal(pkgWf.on.push, undefined)
+    for (const workflow of [testWf, pkgWf, fullLabelWf]) {
+      assert.deepEqual(workflow.on.pull_request['branches-ignore'], ['main'])
+      assert.equal(workflow.on.schedule, undefined)
+    }
+    for (const workflow of [testWf, pkgWf, alphaWf]) assert.ok(workflow.on.workflow_dispatch)
+    assert.deepEqual(loadWorkflow('release-addons.yml').on.release.types, ['published'])
     assert.deepEqual(fullLabelWf.on.pull_request.types, ['labeled'])
     assert.equal(fullLabelWf.jobs.package.uses, './.github/workflows/package.yml')
     assert.equal(fullLabelWf.jobs.package.with.force_full, true)
@@ -355,13 +363,13 @@ describe('CI workflow separation and path classification', () => {
     const pkgJobs = Object.keys(pkgWf.jobs).filter((k) => k !== 'result')
     assert.deepEqual([...pkgWf.jobs.result.needs].sort(), [...pkgJobs].sort())
 
-    // Alpha release workflow contract: minimal top-level permissions, twice-daily CST schedule (10:00 & 18:30 -> 02:00 & 10:30 UTC),
+    // 增补仓库的 Alpha 不自动发布，保留上游作业权限检查。
     // pre-release only, never Latest, no inline ${{ }} in run:, alpha update metadata, and detached tag without pushing to dev/main.
     assert.equal(alphaWf.permissions.contents, 'read')
     assert.equal(alphaWf.jobs.publish.permissions?.contents, 'write')
     assert.equal(alphaWf.jobs['publish-npm'].permissions?.['id-token'], 'write')
     assert.equal(alphaWf.jobs['publish-macos-x64'].permissions?.contents, 'write')
-    assert.deepEqual(alphaWf.on.schedule, [{ cron: '0 2 * * *' }, { cron: '30 10 * * *' }])
+    assert.equal(alphaWf.on.schedule, undefined)
     for (const [jobName, job] of Object.entries(alphaWf.jobs)) {
       for (const step of job.steps || []) {
         if (typeof step.run === 'string') {
