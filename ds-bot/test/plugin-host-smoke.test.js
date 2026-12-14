@@ -1056,8 +1056,79 @@ test('built client.js mounts cleanly on strict split-service DSH host (#2383/#23
 
   // 2. Chat view (header, chat nodes, turn tails, composer controls, docks)
   const headerEntry = findEntry('conversation.session.header')
-  const headerHtml = renderInDom(document, headerEntry.component, buildSlotProps(host, headerEntry).props)
+  const { props: headerProps } = buildSlotProps(host, headerEntry)
+  assert.equal(headerProps.showCleanHistory, true, 'DSH 的聊天标题应启用历史弹窗')
+  const headerHtml = renderInDom(document, headerEntry.component, headerProps)
   assert.match(headerHtml, /DeepSeek/, 'HeaderPill should render active Bot name')
+  assert.doesNotMatch(headerHtml, /bt-session-toggle/)
+
+  // 旧版没有 utilities。新版按会话借用原生开关，保留面板与活动项的宿主所有权。
+  const utilities = 'conversation.session.header.utilities'
+  const releaseHeader = host.slots.register({ name: 'conversation.session.header', children: {
+    [utilities]: { kind: 'list', scope: 'session' },
+  } }, () => null)
+  const visibility = observable({ pinned: true, overlay: null })
+  const dockable = observable(new Map([['bot-main', false], ['bot-helper', false]]))
+  const island = observable(new Map([['bot-main', [{ id: 'background-jobs', title: 'Jobs', count: 2 }]]]))
+  const held = new Set()
+  const toggled = []
+  const panel = {
+    hooks: { visibility, dockable, island },
+    watchIsland(id) { held.add(id); return () => held.delete(id) },
+    toggle(id) {
+      toggled.push(id)
+      visibility.set(prev => ({ ...prev, overlay: prev.overlay === id ? null : id }))
+    },
+  }
+  const mount = document.createElement('div')
+  document.body.appendChild(mount)
+  const headerRoot = createRoot(mount)
+  const renderHeader = id => act(() => { headerRoot.render(h(headerEntry.component, { ...headerProps, sessionId: id })) })
+  const toggle = () => mount.querySelector('.bt-session-toggle')
+  let releasePanel
+  try {
+    renderHeader('bot-main')
+    assert.equal(toggle(), null)
+    await act(async () => {
+      releasePanel = host.slots.register({ name: utilities, id: 'session-panel', inject: () => panel }, () => null)
+    })
+    assert.equal(toggle().textContent, '2')
+    assert.equal(toggle().getAttribute('aria-expanded'), 'false')
+    assert.deepEqual([...held], ['bot-main'])
+    act(() => { island.set(new Map([['bot-main', [{ id: 'background-jobs', title: 'Jobs', count: 3 }]]])) })
+    assert.equal(toggle().textContent, '3')
+    act(() => { toggle().click() })
+    assert.equal(toggle().getAttribute('aria-expanded'), 'true')
+    let outside = 0
+    const onOutside = () => { outside += 1 }
+    document.addEventListener('pointerdown', onOutside)
+    try {
+      act(() => { toggle().dispatchEvent(new window.Event('pointerdown', { bubbles: true })); toggle().click() })
+    } finally { document.removeEventListener('pointerdown', onOutside) }
+    assert.equal(outside, 0, '再次点击不会先被原生外部点击处理器关闭再打开')
+    assert.equal(toggle().getAttribute('aria-expanded'), 'false')
+    assert.deepEqual(toggled, ['bot-main', 'bot-main'])
+    assert.equal(visibility.getSnapshot().pinned, true)
+    act(() => { dockable.set(new Map([['bot-main', true], ['bot-helper', false]])) })
+    assert.equal(toggle().disabled, true, '探针尚未切入浮层时不能改写停靠偏好')
+    renderHeader('bot-helper')
+    assert.equal(toggle().textContent, '')
+    assert.deepEqual([...held], ['bot-helper'])
+    act(() => { toggle().click() })
+    assert.equal(toggled.at(-1), 'bot-helper')
+    act(() => { dockable.set(new Map()) })
+    assert.equal(toggle(), null)
+    assert.ok(mount.querySelector('.bt-session-pending[hidden]'))
+    await act(async () => { releasePanel(); releasePanel = null })
+    assert.equal(toggle(), null)
+    assert.equal(held.size, 0)
+    for (const source of [visibility, dockable, island]) assert.equal(source.listenerCount(), 0)
+  } finally {
+    act(() => { headerRoot.unmount() })
+    mount.remove()
+    releasePanel?.()
+    releaseHeader()
+  }
 
   const turnDataHook = makeKeyedSelectorHook(() => observable(null))
   for (const key of ['assistant-step', 'turn-trigger', 'tool-call', 'turn-process', 'turn-error', 'compaction', 'context']) {

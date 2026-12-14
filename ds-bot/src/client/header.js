@@ -8,14 +8,16 @@ import { botPendingOf, dmMarkState, lastTurnFailed, latestTurnOf, useBotApproval
 import { AgentBadge } from './agent-badge.js'
 import { ActivityIndicator } from './activity-row.js'
 import { clockLabel, EarlierParts, newDividerIn, openingTurn, unseenSince } from './cells.js'
-import { syncHostAncestors } from './chat-room.js'
+import { OverlayBoundary } from './overlay-boundary.js'
+import { ESCAPE_PRIORITY } from './overlay-hooks.js'
 import { GoalIsland, goalView } from './goal.js'
 import { LearningIslandPod, usePendingLearning } from './learning-card.js'
 import { ApprovalIslandPod, MemberWorkIslandPod, memberWorkCount, roomApprovals } from './member-status.js'
 import { hasActiveTodos, TodoIslandPod } from './todo-island.js'
 import { EarlierUserAttachments } from './user-message.js'
+import { Dialog } from './ui/dialog.js'
 import { IslandNotice, IslandPod } from './ui/island.js'
-import { viewBottom } from './motion.js'
+import { useLinger, viewBottom } from './motion.js'
 import { t } from './i18n.js'
 
 // -------------------------------------------------------------------------
@@ -66,127 +68,29 @@ export function ConnectionIslandPod({ status, onReconnect }) {
   })
 }
 
-function findCleanHistoryAnchor(scope, ownHost) {
-  const hasForeignEarlier = (root) => {
-    for (const node of root.querySelectorAll('.bt-earlier')) {
-      if (!ownHost || !ownHost.contains(node)) return true
-    }
-    return false
-  }
-  const flow = scope.querySelector('[data-bt-flow]')
-  if (flow) {
-    if (hasForeignEarlier(flow)) return null
-    return flow.parentElement ? { parent: flow.parentElement, before: flow } : null
-  }
-  const scroller = scope.querySelector('[data-bt-scroll]')
-  if (!scroller) return null
-  const column = scroller.querySelector('[data-bt-column]')
-  if (!column || hasForeignEarlier(column)) return null
-  return { parent: column, before: column.firstChild }
-}
-
-// In stock DSH plugin mode, a clean part (`/new-part` or content-blocked recovery) has no
-// model-facing handoff cell to host `EarlierParts`. Mount `EarlierParts` directly at the top
-// of the chat transcript column so earlier history stays inline in the chat panel itself.
-export function InlineCleanHistory({ sessionId, headRef, roster, actions, useUi, onMountedChange }) {
-  const [portal, setPortal] = useState(null)
-  const mountedRef = useRef(onMountedChange)
-  mountedRef.current = onMountedChange
-  useEffect(() => {
-    let lastMounted = null
-    const report = (mounted) => {
-      if (mounted === lastMounted) return
-      lastMounted = mounted
-      mountedRef.current?.(mounted)
-    }
-    if (typeof document === 'undefined' || document.documentElement?.hasAttribute?.('data-dsb-desktop')) {
-      setPortal(null)
-      report(false)
-      return undefined
-    }
-    const host = document.createElement('div')
-    host.className = 'bt-clean-earlier'
-    host.setAttribute('data-bt-clean-earlier', '')
-    let frame = 0
-    let scheduled = false
-    let active = true
-    const scopeOf = () => {
-      if (headRef) {
-        const head = headRef.current
-        if (!head?.isConnected) return null
-        syncHostAncestors(head)
-        return head.closest?.('[data-bt-center]') ?? null
-      }
-      return document.querySelector('[data-bt-center]') ?? null
-    }
-    const sync = () => {
-      scheduled = false
-      frame = 0
-      if (!active) return
-      const scope = scopeOf()
-      const target = scope ? findCleanHistoryAnchor(scope, host) : null
-      if (!target) {
-        if (host.isConnected) host.remove()
-        setPortal(null)
-        report(false)
-        return
-      }
-      const { parent, before } = target
-      if (before !== host && (host.parentElement !== parent || host.nextSibling !== before)) {
-        parent.insertBefore(host, before)
-      }
-      const scroller = scope.querySelector('[data-bt-scroll]') ?? parent
-      setPortal(prev => (prev?.host === host && prev?.scroller === scroller ? prev : { host, scroller }))
-      report(true)
-    }
-    const schedule = () => {
-      if (scheduled) return
-      scheduled = true
-      const id = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(sync) : setTimeout(sync, 0)
-      if (scheduled) frame = id
-    }
-    const root = document.body ?? document.documentElement
-    const observer = typeof MutationObserver === 'function' && root
-      ? new MutationObserver((records) => {
-        if (records.every(record => host.contains(record.target))) return
-        const scope = host.isConnected ? scopeOf() : null
-        if (scope && scope.contains(host)) {
-          const touchesScope = records.some(record => (
-            record.target === scope
-            || scope.contains(record.target)
-            || Boolean(record.target?.contains?.(scope))
-          ))
-          if (!touchesScope) return
-        }
-        schedule()
-      })
-      : null
-    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bt-center', 'data-bt-flow', 'data-bt-scroll', 'data-bt-column'] })
-    sync()
-    return () => {
-      active = false
-      if (frame) {
-        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
-        else clearTimeout(frame)
-      }
-      observer?.disconnect()
-      host.remove()
-      setPortal(null)
-      report(false)
-    }
-  }, [sessionId, headRef])
-  if (!portal) return null
-  return createPortal(
-    h(EarlierParts, {
-      sessionId,
-      roster,
-      actions,
-      useUi,
-      scrollRoot: portal.scroller,
-      renderUserAttachments: row => h(EarlierUserAttachments, { row, sessionId }),
-    }),
-    portal.host,
-  )
+// EarlierParts 挂载就会读取第一页。干净换段后只在用户打开弹窗时挂载，避免挤动当前段。
+function CleanPartHistory({ sessionId, roster, actions, useUi }) {
+  const [open, setOpen] = useState(false)
+  const [shown, leaving] = useLinger(open, 160)
+  const close = () => setOpen(false)
+  const label = t('Earlier messages')
+  return h(Fragment, null,
+    h('button', {
+      type: 'button', className: 'bt-soft bt-soft-sm bt-head-history', title: label,
+      'aria-haspopup': 'dialog', 'aria-expanded': open, onClick: () => setOpen(true),
+    }, h('span', { className: 'bt-pill-name' }, label)),
+    shown ? h(OverlayBoundary, { name: 'earlier messages', active: open, onDismiss: close, actions },
+      h(Dialog, {
+        variant: 'modal', portalTarget: 'body', size: 'lg', className: 'bt-clean-history',
+        title: label, label, onClose: close, leaving, focusTrap: true,
+        escapePriority: ESCAPE_PRIORITY.ISLAND + 1, dataAttrs: { 'data-bt-history': '' },
+      },
+      h('div', { className: 'bt-dialog-log', tabIndex: 0 },
+        h(EarlierParts, {
+          sessionId, roster, actions, useUi, inDialog: true,
+          renderUserAttachments: row => h(EarlierUserAttachments, { row, sessionId }),
+        })),
+      h('div', { 'data-bt-history-popups': '' }))) : null)
 }
 
 function followsCleanPart(owner, parts, sessionId) {
@@ -195,7 +99,7 @@ function followsCleanPart(owner, parts, sessionId) {
   return index > 0 && owner.cleanParts.includes(parts[index - 1])
 }
 
-export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus, useSession, useActivity, useMemoryNews, useTurnClock, useUi, useLive, useWork, useCards, useBrowserHolds, useComputer, useStore, useConversationViews, useConnection, onReconnect, selectView, actions, PendingLearning, todos, dockOwnsForegroundApprovals = false, inlineCleanHistory = false }) {
+export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus, useSession, useActivity, useMemoryNews, useTurnClock, useUi, useLive, useWork, useCards, useBrowserHolds, useComputer, useStore, useConversationViews, useConnection, onReconnect, selectView, actions, PendingLearning, SessionPanelToggle, todos, dockOwnsForegroundApprovals = false, showCleanHistory = false }) {
   const roster = useRoster(value => value)
   const selectedView = useStore?.(state => state.view)
   const away = useConversationViews?.(views => views.some(view => view.id === selectedView && view.id !== 'chat')) === true
@@ -209,22 +113,17 @@ export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus
   const visit = useUi(state => state.visits?.[sessionId])
   const bot = roster.byId[sessionId]
   const room = roster.roomsById[sessionId]
-  const cleanHistory = inlineCleanHistory && !away && typeof actions.earlier === 'function'
+  const desktop = typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-dsb-desktop')
+  const cleanHistory = showCleanHistory && !desktop && !away && typeof actions.earlier === 'function'
     && (followsCleanPart(bot, bot?.parts, sessionId) || followsCleanPart(room, room?.ownParts, sessionId))
-  const [cleanHistoryMounted, setCleanHistoryMounted] = useState(false)
-  useEffect(() => {
-    if (!cleanHistory) setCleanHistoryMounted(false)
-  }, [cleanHistory])
-  // The opening separator has no turn before it, so the transcript column draws it,
-  // unless the opening is unread or inline clean-part history is actually mounted above it.
+  // 未读消息的时间由分隔线下方的首条消息绘制，其余情况由当前段的正文列绘制。
   const opening = useTurnClock((state) => {
     const first = openingTurn(state[sessionId], firstTurns, hiddenTurns)
     return first && !unseenSince(visit, first.start) ? clockLabel(first.start) : ''
   })
-  const suppressOpeningSep = cleanHistory && cleanHistoryMounted
   useEffect(() => {
-    if (typeof document === 'undefined' || document.documentElement?.hasAttribute?.('data-dsb-desktop')) return undefined
-    const next = !suppressOpeningSep && opening ? JSON.stringify(opening) : ''
+    if (typeof document === 'undefined' || desktop) return undefined
+    const next = opening ? JSON.stringify(opening) : ''
     const style = document.body?.style
     if (!style) return undefined
     const cur = style.getPropertyValue?.('--bt-first-sep')
@@ -237,7 +136,7 @@ export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus
       const nowVal = style.getPropertyValue?.('--bt-first-sep')
       if (next && (nowVal === undefined || nowVal === next)) style.removeProperty('--bt-first-sep')
     }
-  }, [opening, suppressOpeningSep])
+  }, [opening, desktop])
   const running = useSessionStatus(map => map.get(sessionId)?.running === true)
   const owner = roster.byId[sessionId]?.id ?? sessionId
   const doing = useActivity(map => map[owner])
@@ -544,7 +443,7 @@ export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus
   const headRef = useRef(null)
   return h('div', { ref: headRef, className: 'bt-head' },
     showIsland ? h(GoalIsland, { room, goal, view, open: goalOpen, composing: goalCompose, approvalPod, approvalOpen, approvalsCount: approvals.length, extraPods, extraOpen, onCloseExtra: () => setOpenExtraPod(null), roomWork, roster, actions, pill }) : pill,
-    cleanHistory ? h(InlineCleanHistory, { key: `clean-history:${sessionId}`, sessionId, headRef, roster, actions, useUi, onMountedChange: setCleanHistoryMounted }) : null,
+    cleanHistory ? h(CleanPartHistory, { key: `clean-history:${sessionId}`, sessionId, roster, actions, useUi }) : null,
     h('span', { className: 'bt-sr', role: 'status' }, memoryNotice ? t('Memory updated') : ''),
     room !== undefined && !away
       ? h('button', {
@@ -552,6 +451,8 @@ export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus
         onClick: () => actions.openGroupSearch(room.id),
       }, h(SearchIcon))
       : null,
+    SessionPanelToggle && !desktop && !away && (bot || room)
+      ? h(OverlayBoundary, { name: 'session panel', reset: sessionId, actions }, h(SessionPanelToggle, { key: sessionId, sessionId })) : null,
     h(NewMessagePills, { key: sessionId, sessionId, headRef, useSessions, useUi, useTurnClock }),
     h(ActivityIndicator, { key: `activity:${sessionId}`, sessionId, away, useRoster, useSessionStatus, useSession, useLive, useWork, actions }))
 }

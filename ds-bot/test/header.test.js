@@ -100,7 +100,7 @@ test('a missing View or navigation face keeps the ordinary Bot header', () => {
   assert.equal(header({}).children[0].props['aria-label'], 'View conversation details')
 })
 
-test('stock DSH inlines clean-part history in the chat panel instead of mounting a button beside the header pill', () => {
+test('仅在 DSH 聊天视图的干净换段后提供一个历史弹窗入口', () => {
   const oldBot = { id: 'a', name: 'Chief', sessionId: 'latest', parts: ['a', 'clean'], cleanParts: ['a'] }
   const room = { id: 'room-old', name: 'Team', members: [], sessionId: 'room-clean', ownParts: ['room-old'], cleanParts: ['other-member', 'room-old'] }
   const indexed = {
@@ -109,34 +109,30 @@ test('stock DSH inlines clean-part history in the chat panel instead of mounting
     roomsById: { 'room-old': room, 'room-clean': room },
   }
   const treeFor = (sessionId, more = {}, actions = { earlier() {} }) => header(actions, {
-    sessionId, useRoster: hook(indexed), inlineCleanHistory: true, ...more,
+    sessionId, useRoster: hook(indexed), showCleanHistory: true, ...more,
   })
   const history = (sessionId, more = {}, actions = { earlier() {} }) => treeFor(sessionId, more, actions).children[1]
-  assert.equal(history('clean').type.name, 'InlineCleanHistory')
+  assert.equal(history('clean').type.name, 'CleanPartHistory')
   assert.equal(history('clean').props.sessionId, 'clean')
   assert.equal(history('clean').props.key, 'clean-history:clean')
   assert.equal(history('room-clean').props.sessionId, 'room-clean')
   assert.equal(history('room-clean').props.key, 'clean-history:room-clean')
-  // Distinct key from NewMessagePills so repeated /new-part never piles up duplicate children (#3436).
+  // 与新消息提示分开使用键，避免连续换段时堆叠按钮（#3436）。
   const newPills = treeFor('clean').children.find(child => child?.type?.name === 'NewMessagePills')
   assert.notEqual(history('clean').props.key, newPills?.props?.key)
   for (const id of ['a', 'latest', 'task', 'room-old', 'not-a-bot']) assert.equal(history(id), null)
-  assert.equal(history('clean', { inlineCleanHistory: false }), null)
+  assert.equal(history('clean', { showCleanHistory: false }), null)
+  assert.equal(history('clean', { useStore: hook({ view: 'other' }), useConversationViews: hook([{ id: 'other' }]), selectView() {} }), null)
   assert.equal(history('clean', {}, {}), null)
   assert.equal(history('clean', { useRoster: hook(roster) }), null)
 })
 
-test('HeaderPill + InlineCleanHistory real DOM lifecycle: isolates centers, tracks late/replaced centers, syncs --bt-first-sep, preserves scroll, and survives repeated /new-part', async (t) => {
-  const dom = new JSDOM(`<!doctype html><html><body>
-    <div id="stale-center" data-bt-center>
-      <div class="stale-scroll" data-bt-scroll style="overflow-y: auto">
-        <div data-bt-column id="stale-col"><div data-bt-flow id="stale-flow"></div></div>
-      </div>
-    </div>
-    <div id="active-center">
+test('干净换段后按需加载历史，弹窗独立翻页、重试，关闭或切换会话后不影响正文', async (t) => {
+  const dom = new JSDOM(`<!doctype html><html><head><style>.bt-dialog-log{overflow-y:auto}</style></head><body data-bt-effects="off">
+    <div data-bt-center>
       <div id="head-mount"></div>
       <div id="active-scroll" data-bt-scroll style="overflow-y: auto">
-        <div data-bt-column id="active-col"><div data-bt-flow id="active-flow"><div class="cur-msg">Current part</div></div></div>
+        <div data-bt-column><div data-bt-flow>Current part</div></div>
       </div>
     </div>
   </body></html>`, { url: 'http://localhost/' })
@@ -251,9 +247,10 @@ test('HeaderPill + InlineCleanHistory real DOM lifecycle: isolates centers, trac
 
   const bot = { id: 'bot-a', name: 'Chief', sessionId: 'p4', parts: ['p1', 'p2', 'p3'], cleanParts: ['p1', 'p2', 'p3'] }
   const other = { id: 'bot-b', name: 'Scout', sessionId: 'other-bot', parts: [], cleanParts: [] }
+  const room = { id: 'room-old', name: 'Team', members: ['bot-a'], sessionId: 'room-clean', ownParts: ['room-old'], cleanParts: ['room-old'] }
   const testRoster = {
     byId: { 'bot-a': bot, p1: bot, p2: bot, p3: bot, p4: bot, 'bot-b': other, 'other-bot': other },
-    roomsById: {},
+    roomsById: { 'room-old': room, 'room-clean': room },
     bots: [bot, other],
     exchangeTurns: {},
     questions: {},
@@ -274,26 +271,20 @@ test('HeaderPill + InlineCleanHistory real DOM lifecycle: isolates centers, trac
     'other-bot': { 1: { start: openingAt, first: openingAt + 1000 } },
   }
 
-  // Track dynamic scrollHeight on active-scroll so we can assert EarlierParts scroll anchoring.
   const activeScroll = document.getElementById('active-scroll')
-  Object.defineProperty(activeScroll, 'scrollHeight', {
-    configurable: true,
-    get() {
-      const earlierRows = activeScroll.querySelectorAll('.bt-earlier .bt-turn, .bt-earlier .bt-user, .bt-earlier .bt-bubble').length
-      return 600 + earlierRows * 120
-    },
-  })
   activeScroll.scrollTop = 200
-
   const deferred = new Map()
   const earlierCalls = []
+  const searches = []
   const actions = {
+    openGroupSearch: id => searches.push(id),
     beginVisit() {},
     endVisit() {},
     clearLive() {},
     earlier: (sid, cursor) => {
-      earlierCalls.push(cursor ? `${sid}:${cursor.before}` : sid)
-      return new Promise((resolve) => { deferred.set(cursor ? `${sid}:${cursor.before}` : sid, resolve) })
+      const key = cursor ? `${sid}:${cursor.beforeSeq}` : sid
+      earlierCalls.push(key)
+      return new Promise((resolve, reject) => { deferred.set(key, { resolve, reject }) })
     },
   }
 
@@ -314,139 +305,136 @@ test('HeaderPill + InlineCleanHistory real DOM lifecycle: isolates centers, trac
         useUi: hook({}),
         useLive: hook({}),
         actions,
-        inlineCleanHistory: true,
+        showCleanHistory: true,
       }))
     })
   }
 
   const headMount = document.getElementById('head-mount')
-  const staleCenter = document.getElementById('stale-center')
-  const activeCenter = document.getElementById('active-center')
   root = createRoot(headMount)
+  const button = () => headMount.querySelector('button[aria-haspopup="dialog"]')
+  const dialog = () => document.querySelector('[role="dialog"][data-bt-history]')
+  const click = async node => { await act(async () => { node.focus(); node.click() }) }
+  const checkCurrent = () => {
+    assert.equal(activeScroll.textContent.trim(), 'Current part')
+    assert.equal(activeScroll.scrollTop, 200)
+    assert.equal(activeScroll.querySelector('.bt-earlier, [data-bt-clean-earlier]'), null)
+    assert.notEqual(document.body.style.getPropertyValue('--bt-first-sep'), '')
+  }
 
-  // 1. Before active-center receives `data-bt-center`, InlineCleanHistory must NOT hijack stale-center,
-  //    and `--bt-first-sep` must remain set because clean history is not actually mounted yet.
   await renderSession('p2')
   await flush()
-  assert.equal(staleCenter.querySelector('[data-bt-clean-earlier]'), null, 'must never mount into another session center')
-  assert.equal(activeCenter.querySelector('[data-bt-clean-earlier]'), null, 'waits until own center has data-bt-center')
-  assert.notEqual(document.body.style.getPropertyValue('--bt-first-sep'), '', '--bt-first-sep stays set when not mounted')
-  assert.equal(headMount.querySelectorAll('.bt-head button').length, 1, 'header contains only the main pill button')
+  assert.equal(button().textContent, 'Earlier messages')
+  assert.equal(button().getAttribute('aria-expanded'), 'false')
+  assert.equal(dialog(), null)
+  assert.deepEqual(earlierCalls, [])
+  checkCurrent()
 
-  // 2. Late `data-bt-center` stamp attaches InlineCleanHistory inside active-center right before [data-bt-flow],
-  //    clears `--bt-first-sep`, loads earlier history asynchronously, and preserves scroll offset from bottom.
-  activeCenter.setAttribute('data-bt-center', '')
-  await flush()
-  const anchor1 = activeCenter.querySelector('[data-bt-clean-earlier]')
-  assert.ok(anchor1, 'mounts inside own center once data-bt-center arrives')
-  assert.equal(anchor1.nextSibling, document.getElementById('active-flow'), 'sits directly before [data-bt-flow]')
-  assert.equal(staleCenter.querySelector('[data-bt-clean-earlier]'), null, 'stale center stays untouched')
-  assert.equal(document.body.style.getPropertyValue('--bt-first-sep'), '', '--bt-first-sep clears once mounted')
+  await click(button())
   assert.deepEqual(earlierCalls, ['p2'])
-
-  const heightBefore = activeScroll.scrollHeight
-  const fromEndBefore = heightBefore - activeScroll.scrollTop
+  assert.equal(button().getAttribute('aria-expanded'), 'true')
+  assert.equal(dialog().getAttribute('aria-modal'), 'true')
+  assert.ok(dialog().querySelector('[data-bt-history-popups]'))
+  assert.equal(headMount.contains(dialog()), false)
+  const log = dialog().querySelector('.bt-dialog-log')
+  Object.defineProperty(log, 'scrollHeight', {
+    configurable: true,
+    get: () => 400 + log.querySelectorAll('.bt-urow, .bt-bubble').length * 120,
+  })
   await act(async () => {
-    deferred.get('p2')({
+    deferred.get('p2').resolve({
       items: [
         { kind: 'user', seq: 1, text: 'Earlier question from p1', time: openingAt - 120_000 },
         { kind: 'bot', seq: 2, text: 'Earlier answer from p1', time: openingAt - 110_000 },
       ],
-      cursor: { part: 0, before: 1 },
+      cursor: { part: 0, beforeSeq: 1 },
       startedAt: openingAt,
     })
-    await delay(10)
   })
-  assert.ok(anchor1.textContent.includes('Earlier question from p1'), 'renders earlier user message inline')
-  assert.ok(anchor1.textContent.includes('Earlier answer from p1'), 'renders earlier bot reply inline')
-  assert.ok(anchor1.querySelector('.bt-part-line'), 'renders clean-part divider line inline')
-  assert.ok(activeScroll.scrollHeight > heightBefore, 'scrollHeight grew after earlier rows mounted')
-  assert.equal(activeScroll.scrollHeight - activeScroll.scrollTop, fromEndBefore, 'preserves scroll position from bottom after async prepend')
-  const observerOnOldScroll = intersectionObservers.at(-1)
-  assert.equal(observerOnOldScroll?.root, activeScroll, 'auto-pagination binds IntersectionObserver to current scroller')
-
-  // 3. If DSH replaces the center wrapper while HeaderPill stays mounted, the observer tracks the new center
-  //    AND EarlierParts rebinds its IntersectionObserver to the replacement scroll container for auto-pagination.
-  const replacementCenter = document.createElement('div')
-  replacementCenter.id = 'active-center-v2'
-  replacementCenter.setAttribute('data-bt-center', '')
-  const replacementScroll = document.createElement('div')
-  replacementScroll.setAttribute('data-bt-scroll', '')
-  replacementScroll.style.overflowY = 'auto'
-  const replacementCol = document.createElement('div')
-  replacementCol.setAttribute('data-bt-column', '')
-  const replacementFlow = document.createElement('div')
-  replacementFlow.setAttribute('data-bt-flow', '')
-  replacementCol.appendChild(replacementFlow)
-  replacementScroll.appendChild(replacementCol)
-  replacementCenter.appendChild(headMount)
-  replacementCenter.appendChild(replacementScroll)
-  document.body.appendChild(replacementCenter)
-  activeCenter.remove()
-  await flush()
-  const anchor2 = replacementCenter.querySelector('[data-bt-clean-earlier]')
-  assert.ok(anchor2, 're-attaches to replaced center')
-  assert.equal(anchor2.nextSibling, replacementFlow, 'sits directly before new [data-bt-flow]')
-  assert.equal(staleCenter.querySelector('[data-bt-clean-earlier]'), null)
-  assert.equal(observerOnOldScroll.disconnected, true, 'old scroller IntersectionObserver disconnects on reparent')
-  const observerOnNewScroll = intersectionObservers.at(-1)
-  assert.equal(observerOnNewScroll?.root, replacementScroll, 'auto-pagination rebinds to replacement scroller')
+  assert.match(log.textContent, /Earlier question from p1/)
+  assert.match(log.textContent, /Earlier answer from p1/)
+  assert.equal(log.querySelector('.bt-part-line'), null, '弹窗末尾不应出现当前段的分隔线')
+  assert.ok(log.scrollTop > 0)
+  const observer = intersectionObservers.find(entry => entry.root === log)
+  assert.ok(observer)
+  log.scrollTop = 30
+  const fromEnd = log.scrollHeight - log.scrollTop
+  await act(async () => { observer.trigger() })
+  assert.deepEqual(earlierCalls, ['p2', 'p2:1'])
   await act(async () => {
-    observerOnNewScroll.trigger(true)
-    await delay(10)
-  })
-  assert.deepEqual(earlierCalls, ['p2', 'p2:1'], 'scrolling top inside replacement scroller auto-loads next page')
-  await act(async () => {
-    deferred.get('p2:1')({
+    deferred.get('p2:1').resolve({
       items: [{ kind: 'user', seq: 0, text: 'Older page message', time: openingAt - 240_000 }],
       cursor: null,
-      startedAt: openingAt,
     })
-    await delay(10)
   })
-  assert.ok(anchor2.textContent.includes('Older page message'), 'next auto-loaded earlier page renders inside replacement center')
+  assert.match(log.textContent, /Older page message/)
+  assert.equal(log.scrollHeight - log.scrollTop, fromEnd)
+  assert.equal(observer.disconnected, true)
+  checkCurrent()
 
-  // 4. A foreign `.bt-earlier` inside [data-bt-flow] removes the portal and restores `--bt-first-sep`.
-  const foreign = document.createElement('div')
-  foreign.className = 'bt-earlier'
-  replacementFlow.appendChild(foreign)
+  await act(async () => { document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   await flush()
-  assert.equal(replacementCenter.querySelector('[data-bt-clean-earlier]'), null, 'unmounts when handoff .bt-earlier exists')
-  assert.notEqual(document.body.style.getPropertyValue('--bt-first-sep'), '', '--bt-first-sep restores when unmounted')
-  foreign.remove()
+  assert.equal(dialog(), null)
+  assert.equal(document.activeElement, button())
+  checkCurrent()
+
+  await renderSession('p3')
+  await click(button())
+  await renderSession('p4')
+  assert.equal(dialog(), null)
+  assert.equal(headMount.querySelectorAll('button[aria-haspopup="dialog"]').length, 1)
+  assert.deepEqual(earlierCalls, ['p2', 'p2:1', 'p3'])
+  await click(button())
+  await act(async () => {
+    deferred.get('p3').resolve({ items: [{ kind: 'user', text: 'Late p3 response' }], cursor: null })
+    deferred.get('p4').reject(new Error('offline'))
+  })
+  assert.doesNotMatch(document.body.textContent, /Late p3 response/)
+  const retry = dialog().querySelector('.bt-earlier-top button')
+  assert.match(retry.textContent, /Retry/)
+  await click(retry)
+  assert.deepEqual(earlierCalls, ['p2', 'p2:1', 'p3', 'p4', 'p4'])
+  await act(async () => { deferred.get('p4').resolve({ items: [], cursor: null }) })
+  assert.match(dialog().textContent, /No messages yet/)
+  await click(dialog().querySelector('.bt-ui-dialog-close'))
   await flush()
-  assert.ok(replacementCenter.querySelector('[data-bt-clean-earlier]'), 're-mounts once foreign .bt-earlier is gone')
-  assert.equal(document.body.style.getPropertyValue('--bt-first-sep'), '')
+  assert.equal(dialog(), null)
+  checkCurrent()
 
-  // 5. Repeated `/new-part` transitions (`p2 -> p3 -> p4`) never pile up header buttons or duplicate portals (#3436).
-  for (const sid of ['p3', 'p4']) {
-    await renderSession(sid)
-    await flush()
-    assert.equal(replacementCenter.querySelectorAll('[data-bt-clean-earlier]').length, 1, `exactly one inline host for ${sid}`)
-    assert.equal(headMount.querySelectorAll('.bt-head button').length, 1, `no extra header button for ${sid}`)
-  }
-  // Initial p2 mount, auto-paginated p2:1 after scroller replacement, p2 remount after foreign .bt-earlier removal, then p3 and p4.
-  assert.deepEqual(earlierCalls, ['p2', 'p2:1', 'p2', 'p3', 'p4'])
-
-  // 6. Switching to another session without clean parts unmounts inline history and restores `--bt-first-sep`.
+  await click(button())
+  assert.deepEqual(earlierCalls, ['p2', 'p2:1', 'p3', 'p4', 'p4', 'p4'])
+  assert.doesNotMatch(dialog().textContent, /No messages yet/)
   await renderSession('other-bot')
-  await flush()
-  assert.equal(replacementCenter.querySelector('[data-bt-clean-earlier]'), null)
-  assert.notEqual(document.body.style.getPropertyValue('--bt-first-sep'), '')
+  assert.equal(button(), null)
+  assert.equal(dialog(), null)
+  await act(async () => { deferred.get('p4').resolve({ items: [{ kind: 'user', text: 'Late p4 response' }], cursor: null }) })
+  assert.doesNotMatch(document.body.textContent, /Late p4 response/)
 
-  // 7. Desktop mode (`data-dsb-desktop`) never mounts the plugin portal.
+  await renderSession('room-clean')
+  const search = headMount.querySelectorAll('.bt-head-search')
+  assert.equal(search.length, 1)
+  await click(search[0])
+  assert.deepEqual(searches, ['room-old'])
+  assert.equal(dialog(), null)
+  assert.equal(earlierCalls.length, 6)
+  await click(button())
+  assert.equal(earlierCalls.at(-1), 'room-clean')
+  await act(async () => { deferred.get('room-clean').resolve({ items: [{ kind: 'user', text: 'Earlier group message', seq: 1 }], cursor: null }) })
+  assert.match(dialog().textContent, /Earlier group message/)
+  assert.equal(activeScroll.textContent.trim(), 'Current part')
+  await click(dialog().closest('[data-bt-dialog-mask]'))
+  await flush()
+  assert.equal(dialog(), null)
+  assert.equal(button().getAttribute('aria-expanded'), 'false')
+
   document.documentElement.setAttribute('data-dsb-desktop', '')
   await renderSession('p3')
-  await flush()
-  assert.equal(replacementCenter.querySelector('[data-bt-clean-earlier]'), null)
+  assert.equal(button(), null)
   document.documentElement.removeAttribute('data-dsb-desktop')
-
-  // 8. Unmounting cleans up completely.
   await renderSession('p4')
-  await flush()
-  assert.ok(replacementCenter.querySelector('[data-bt-clean-earlier]'))
+  await click(button())
   await act(async () => { root.unmount(); root = null })
-  assert.equal(replacementCenter.querySelector('[data-bt-clean-earlier]'), null)
+  assert.equal(dialog(), null)
 })
 
 test('the replacement header shares DSH\'s store and navigation injection without declaring its children again', () => {

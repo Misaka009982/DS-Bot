@@ -1025,10 +1025,8 @@ function earlierCursorKey(cursor) {
   try { return JSON.stringify(cursor) } catch { return null }
 }
 
-// The earlier parts of a Bot's own chat, above its current part as one conversation.
-// Pages load from the host as the user scrolls up; a thin line marks where each
-// part begins, the last one where the current part begins.
-export function EarlierParts({ sessionId, roster, actions, openFile, useUi, scrollRoot = null, renderUserAttachments, renderUserText, renderDeliverables, wrapBotReply }) {
+// 旧段随上翻分页。只有内联历史与当前段相连，需要在末尾标出当前段的起点。
+export function EarlierParts({ sessionId, roster, actions, openFile, useUi, scrollRoot = null, inDialog = false, renderUserAttachments, renderUserText, renderDeliverables, wrapBotReply }) {
   const closedEarlier = earlierClosedKey(roster.byId[sessionId]?.parts, sessionId, roster.closedCards)
   const ownerId = roster.byId[sessionId]?.id ?? roster.roomsById[sessionId]?.id ?? null
   const partIndexFor = (cursor) => {
@@ -1209,8 +1207,10 @@ export function EarlierParts({ sessionId, roster, actions, openFile, useUi, scro
       view.loading ? h(Shimmer, null, t('Loading earlier messages…'))
         : view.failed ? h('button', { type: 'button', className: 'bt-soft', onClick: () => load(view.cursor) }, t('Couldn’t load earlier messages · Retry'))
           : view.cursor ? h('button', { type: 'button', className: 'bt-soft', onClick: () => load(view.cursor) }, t('Load earlier')) : null),
+    inDialog && !hasContent && !view.loading && !view.failed && !view.cursor
+      ? h('div', { className: 'bt-hint' }, t('No messages yet')) : null,
     h(ChatRows, { items, sessionId, roster, actions, useUi, openFile, onBtwDelete: removeBtw, renderUserAttachments, renderUserText, renderDeliverables, wrapBotReply }),
-    hasContent ? h(PartLine, { time: view.startedAt }) : null)
+    hasContent && !inDialog ? h(PartLine, { time: view.startedAt }) : null)
 }
 
 // A Bot chat's entries as the host lists them (the `earlier` and `chat` endpoints): the
