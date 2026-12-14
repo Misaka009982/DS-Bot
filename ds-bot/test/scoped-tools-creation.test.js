@@ -954,6 +954,62 @@ test('removeTeamTool still unloads other live Bots when one disposer throws', as
   assert.equal(scopedNames(host, 'b').includes('read_document'), false)
 })
 
+test('旧实例卸载后才结束的 Agent 初始化不能抢回主 Bot 的委派工具', async (t) => {
+  const shared = { scoped: [], restricted: [], liveAgents: new Map() }
+  const first = start(TEAM, {}, [], shared)
+  shared.home = first.home
+  let second
+  const gate = Promise.withResolvers()
+  t.after(async () => {
+    gate.resolve()
+    await first.unload()
+    await (second ?? first).stop()
+  })
+  await first.call('state', {})
+  const previous = rt
+  const agent = first.agentOf('a')
+  const register = agent.ctx.tools.register
+  agent.ctx.tools.register = def => {
+    if (scopedNames(first, 'a').includes(def.name)) throw new Error(`tool "${def.name}" is already registered in this scope`)
+    return register(def)
+  }
+  // 只挂起已进入的工具回调，让卸载和新实例沿用同一个存活的 Agent。
+  const created = first.ctx.listeners.get('agent/created').find(fn => String(fn).includes('hideBotUnusedTools(agent)'))
+  const load = previous.load
+  previous.load = () => gate.promise
+  const pending = created({ agent })
+  previous.load = load
+  await first.unload()
+  gate.resolve()
+  await pending
+  previous.syncScopedTools()
+  assert.deepEqual(scopedNames(first, 'a'), [])
+  assert.equal(denied(first, 'a'), false)
+  await assert.rejects(previous.save({ required: true }), /after this host stopped/)
+
+  // 模拟旧注册晚于新实例初始化才释放。重名期间不能覆盖，释放后由下一次组装接管。
+  const previousDelegate = previous.teamTools.find(def => def.name === 'delegate_work')
+  const release = register(previousDelegate)
+  second = start(TEAM, {}, [], shared)
+  await second.call('state', {})
+  const delegates = () => second.scoped.filter(item => item.sessionId === 'a' && item.name === 'delegate_work').map(item => item.tool)
+  assert.deepEqual(delegates(), [previousDelegate])
+  release()
+  assert.deepEqual(delegates(), [])
+  const assemble = second.ctx.listeners.get('system-prompt/assemble').find(fn => fn.name === 'scopeTeamTools')
+  await assemble({}, { agent }, async () => ({}))
+  const entries = delegates()
+  assert.equal(entries.length, 1)
+  const [delegate] = entries
+  assert.equal(delegate, rt.teamTools.find(def => def.name === 'delegate_work'))
+  const open = t.mock.method(rt, 'openCall')
+  const send = () => delegate.execute({ to: 'Writer', goal: '核对进度', request_id: 'reload-1' }, { agent })
+  const receipt = await send()
+  assert.match(receipt, /^Delegated work #W\d+ to Writer/)
+  assert.equal(await send(), receipt)
+  assert.equal(open.mock.callCount(), 1)
+})
+
 test('a live Bot Session gets its team tools back after a disable and re-enable', async (t) => {
   // A hot reload lifts the scope of Agents that are still live, and
   // agent/created does not fire again: the sync at the next load must scope

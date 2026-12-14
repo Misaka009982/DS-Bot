@@ -2561,6 +2561,7 @@ export function install(rt) {
     if (held?.agent !== undefined) hideBotUnusedTools(held.agent)
   }
   const syncScopedTools = () => {
+    if (isContextDisposing()) return
     withToolMutation(undefined, () => {
       for (const id of Array.from(scoped.keys())) {
         if (!rt.isBotSession(id) && !isRoomRelaySession(id)) unscope(id)
@@ -2607,7 +2608,7 @@ export function install(rt) {
 
   const registerless = new WeakSet()
   const shareBotTools = (agent) => {
-    if (isAgentInactive(agent)) return
+    if (isContextDisposing() || isAgentInactive(agent)) return
     const id = agent.session?.id
     withToolMutation(id, () => {
       const owns = rt.isBotSession(id)
@@ -3286,6 +3287,8 @@ export function install(rt) {
   }
 
   const hideBotUnusedTools = (agent) => {
+    // Agent 可以跨插件重载存活。旧回调在 await 后恢复时不能把已停止实例的工具挂回去。
+    if (isContextDisposing()) return
     const id = agent?.session?.id
     if (isAgentInactive(agent)) {
       if (id !== undefined && scoped.get(id)?.agent === agent) unscope(id)
