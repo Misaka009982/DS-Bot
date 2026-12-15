@@ -13,6 +13,7 @@ import { isMissingSessionError } from './threads.js'
 import { providerRetryAfterMsOf } from './overload.js'
 import { answerSender, BLOCKING_CODES } from './turns.js'
 import { terminalWorkResultText } from './work-result.js'
+import { canJoinTurn, closedDelegationEntry, completedDelegationTurn, isDelegationResult, isPrivateDelegation, parkedDelegation, privateChatReady } from './extras/delegation-replies.js'
 
 const isWakingPreStepMessage = (msg) => {
   const src = msg?.source
@@ -471,7 +472,7 @@ export function install(rt) {
   const workSettledListeners = new Set()
   /** @type {Array<(payload: any) => Promise<any> | any>} */
   const promptGates = []
-  /** @type {Map<string, {workId:string, claimToken:string, claimedRevision:number, claimedInboxSeq:number, deliveryKey:string, continuationToken?:string, transferredMessageId?:string, throughSeq:number, exactSeq?:number|null, consumesInbox?:boolean, logicalAddress:string}>} */
+  /** @type {Map<string, {workId:string, claimToken:string, claimedRevision:number, claimedInboxSeq:number, deliveryKey:string, continuationToken?:string, transferredMessageId?:string, throughSeq:number, exactSeq?:number|null, consumesInbox?:boolean, joinedReply?:boolean, logicalAddress:string}>} */
   const activeClaims = new Map()
   /** @type {Map<string, string>} workId -> sessionId */
   const activeWorkClaims = new Map()
@@ -902,7 +903,9 @@ export function install(rt) {
     const decision = await (rt.projectScheduledStep?.(id, proposed, step, agent) ?? proposed)
     // A schedule gate may collapse a noise-only batch into a reject, which carries no
     // messages at all: it must pass through untouched, exactly like a reject from next().
-    if (decision?.kind === 'reject' || step !== 1 || id === undefined) return decision
+    if (decision?.kind === 'reject' || id === undefined || signal?.aborted) return decision
+    if (step > 1) return joinDelegationResults(agent, decision)
+    if (step !== 1) return decision
     const gated = gateCoordinationStep(id, step, messages, decision)
     if (gated !== undefined) return gated
     if (!decision.messages.some(isWakingPreStepMessage) || (Array.isArray(messages) && !messages.some(isWakingPreStepMessage))) {
@@ -1257,6 +1260,64 @@ export function install(rt) {
       }
     }
     return parts.filter(Boolean).join('\n\n')
+  }
+
+  function inboxMessage(work, unreadMessages, { deliveryKey, ...coordFields }) {
+    const body = formatInboxBatch(work, unreadMessages)
+    const lastMsg = unreadMessages.at(-1)
+    const msgPayload = lastMsg?.payload ?? {}
+    const extraSource = msgPayload.source && typeof msgPayload.source === 'object' ? msgPayload.source : {}
+    const images = unreadMessages.flatMap(m => (Array.isArray(m.payload?.images) ? m.payload.images : []))
+    const files = unreadMessages.flatMap(m => [
+      ...(Array.isArray(m.payload?.files) ? m.payload.files : []),
+      ...(Array.isArray(m.payload?.workMeta?.files) && !Array.isArray(m.payload?.files) ? m.payload.workMeta.files : []),
+    ])
+    const resolvedRole = msgPayload.role
+      ?? msgPayload.callMeta?.role
+      ?? msgPayload.workMeta?.role
+      ?? (lastMsg?.kind === 'ask' ? 'ask_back' : lastMsg?.kind === 'answer' ? 'answer' : lastMsg?.kind === 'result' ? 'reply' : 'request')
+    const resolvedRoomId = msgPayload.roomId ?? msgPayload.workMeta?.roomId ?? work.roomId
+    const resolvedImOrigin = msgPayload.imOrigin ?? msgPayload.workMeta?.imOrigin ?? work.imOrigin
+    const resolvedWorkRef = msgPayload.workRef ?? msgPayload.source?.workRef ?? work.workRef
+    const resolvedReplyTo = msgPayload.replyTo ?? msgPayload.source?.replyTo
+    const resolvedSenderName = msgPayload.senderName ?? msgPayload.source?.senderName ?? rt.botOf?.(lastMsg?.senderBotId)?.name
+    const resolvedLength = typeof msgPayload.length === 'number'
+      ? msgPayload.length
+      : (typeof msgPayload.workMeta?.length === 'number' ? msgPayload.workMeta.length : undefined)
+    const resolvedDisplayLength = typeof msgPayload.displayLength === 'number'
+      ? msgPayload.displayLength
+      : (typeof msgPayload.workMeta?.displayLength === 'number' ? msgPayload.workMeta.displayLength : undefined)
+    const resolvedWorkField = work.kind !== 'foreground'
+      ? work.workId
+      : (typeof msgPayload.work === 'string' && !msgPayload.work.startsWith('fg:') ? msgPayload.work : undefined)
+    const exchangeId = msgPayload.exchangeId ?? deliveryKey
+    return createUserMessage({
+      content: [
+        { type: 'text', text: body || '(continue work)' },
+        ...images.map(attachment => ({ type: 'image', attachment })),
+        ...files.map(attachment => ({ type: 'file', attachment })),
+      ],
+      source: {
+        ...extraSource,
+        kind: SOURCE_KIND,
+        form: 'relay',
+        role: resolvedRole,
+        exchangeId,
+        transferId: msgPayload.transferId ?? extraSource.transferId ?? deliveryKey,
+        idempotencyKey: deliveryKey,
+        coordWorkId: work.workId,
+        ...coordFields,
+        ...(resolvedWorkField ? { work: resolvedWorkField } : {}),
+        ...(resolvedRoomId ? { roomId: resolvedRoomId } : {}),
+        ...(resolvedWorkRef ? { workRef: resolvedWorkRef } : {}),
+        ...(resolvedReplyTo ? { replyTo: resolvedReplyTo } : {}),
+        ...(resolvedSenderName ? { senderName: resolvedSenderName } : {}),
+        ...(resolvedImOrigin ? { imOrigin: resolvedImOrigin } : {}),
+        ...(resolvedLength !== undefined ? { length: resolvedLength } : {}),
+        ...(resolvedDisplayLength !== undefined ? { displayLength: resolvedDisplayLength } : {}),
+        ...(lastMsg?.senderBotId ? { senderSessionId: lastMsg.senderBotId } : {}),
+      },
+    })
   }
 
   // Single coordination scheduler pump with merged filter state, anti-livelock deferral,
@@ -2407,6 +2468,11 @@ export function install(rt) {
     const claimSid = activeWorkClaims.get(workId)
     const candidateSids = candidateSessionsForWork(work, claimSid)
     if (anyCandidateSessionActive(candidateSids)) {
+      // 仅允许核对已结束的投递，不能凭空闲状态重排正在执行的工作。
+      if (candidateSids.size === 1 && claimSid === work.sessionId && work.activeDeliveryKey
+        && closedDelegationEntry(rt, work, serviceOf(ctx, 'agents'))) {
+        return { requeued: false, reason: 'delivery_unverified' }
+      }
       return { requeued: false, reason: 'session_active' }
     }
     const activeClaim = claimSid !== undefined ? activeClaims.get(claimSid) : undefined
@@ -2459,8 +2525,17 @@ export function install(rt) {
 
     const checkPromise = (async () => {
       let status
+      let completedTurn
       try {
         status = await queryDeliveryStatusCancellable(querySid, { idempotencyKey: snapshot.activeDeliveryKey }, activationTimeoutMs())
+        if (status?.status === 'completed' && status.consumed === true && Number.isInteger(status.turn)
+          && isPrivateDelegation(snapshot) && snapshot.claimToken && privateChatReady(rt, snapshot, querySid)
+          && !isStopped(coordDb) && !wasFallbackYielded(querySid, status.turn)) {
+          const session = serviceOf(ctx, 'agents')?.get?.(querySid)?.session
+          const events = session?.snapshotEvents?.() ?? (await readSessionEvidence(querySid)).events
+          const folder = session ? rt.sessionFolder?.(session) : snapshot.workspaceDir
+          completedTurn = completedDelegationTurn(snapshot, status, events, inspectDeliveryStatusFromEvents, folder)
+        }
       } catch {
         return { requeued: false, reason: 'delivery_status_error' }
       }
@@ -2487,9 +2562,27 @@ export function install(rt) {
       const currentClaimSid = activeWorkClaims.get(workId)
       const currentSids = candidateSessionsForWork(latest, currentClaimSid)
       currentSids.add(querySid)
-      if (anyCandidateSessionActive(currentSids)) {
-        return { requeued: false, reason: 'session_active' }
+      const busy = anyCandidateSessionActive(currentSids)
+      // 读取会话期间可能已换段、被暂停或收到新指令。只补原投递的结束事件，复用正常结算及长回复逻辑。
+      if (completedTurn && latestDb === coordDb && currentSids.size === 1 && privateChatReady(rt, latest, querySid)
+        && latest.revision === snapshot.claimedRevision && latest.claimedInboxSeq === snapshot.claimedInboxSeq
+        && latest.activeTurn === snapshot.activeTurn && !wasFallbackYielded(querySid, status.turn)
+        && (!activeClaims.has(querySid) || activeClaimOwnsWork(latestDb, activeClaims.get(querySid), latest))
+        && !latestDb.listWaits({ workId, status: 'open', limit: null }).some(wait => wait.required)
+        && latestDb.listInbox(workId, { afterSeq: latest.claimedInboxSeq, unreadOnly: true, includeNotes: false, limit: 1 }).length === 0) {
+        const stale = busy ? closedDelegationEntry(rt, latest, serviceOf(ctx, 'agents')) : undefined
+        if (busy && (!stale || stale.turn !== completedTurn.turn || currentClaimSid !== querySid)) {
+          return { requeued: false, reason: 'session_active' }
+        }
+        notifyTurnLifecycle(completedTurn)
+        const settled = latestDb.getWork(workId)?.status === 'done'
+        if (stale && (settled || pendingAttachWorks.has(workId)) && rt.live.get(querySid) === stale && stale.turn === completedTurn.turn) {
+          rt.live.delete(querySid)
+          rt.clearActivity?.(querySid)
+        }
+        return { requeued: false, reason: 'completed_turn', settled }
       }
+      if (busy) return { requeued: false, reason: 'session_active' }
       const deadAndUnconsumed = (status?.status === 'not_found' && status?.truncated !== true)
         || ((status?.status === 'aborted' || status?.status === 'failed') && status?.consumed === false)
       // A turn that ended after taking its batch only missed its settlement: input that
@@ -2525,6 +2618,20 @@ export function install(rt) {
     return checkPromise
   }
 
+  // 一次唤醒只对应一次投递，换段或重试后的投递使用自己的编号。
+  const redrivenDeliveries = new WeakMap()
+  function wakeParkedDelegation(db, work) {
+    const sid = work.sessionId
+    const claim = activeClaims.get(sid)
+    if (!claim || !rt.redriveInbox || activeWorkClaims.get(work.workId) !== sid
+      || !activeClaimOwnsWork(db, claim, work) || redrivenDeliveries.get(claim) === claim.deliveryKey
+      || pendingStrandedVerifications.has(work.workId) || rt.resolveLogicalSession?.(work.logicalAddress) !== sid) return
+    const agent = serviceOf(ctx, 'agents')?.get?.(sid)
+    if (!parkedDelegation(rt, db, work, agent)) return
+    redrivenDeliveries.set(claim, claim.deliveryKey)
+    if (!rt.redriveInbox(agent)) redrivenDeliveries.delete(claim)
+  }
+
   // Level-triggered runtime reconciler: scans SQLite directly for invariants that
   // edge-triggered events can miss (stale required waits on active works, missing ready
   // rows, unblocked unread inbox items, stranded running works with unread waking input,
@@ -2553,6 +2660,8 @@ export function install(rt) {
           const rec = recoverStrandedRunningWork(work.workId, { reason })
           if (rec?.requeued === true) {
             recoveredRunning += 1
+          } else if (kick && rec?.reason === 'session_active' && liveInboxHasPendingMessages(work.sessionId)) {
+            wakeParkedDelegation(coordDb, work)
           } else if ((rec?.reason === 'no_unread_waking' || rec?.reason === 'delivery_unverified') && typeof work.activeDeliveryKey === 'string' && work.activeDeliveryKey !== '') {
             const claimSid = activeWorkClaims.get(work.workId)
             const querySid = claimSid ?? work.sessionId ?? rt.resolveLogicalSession?.(work.logicalAddress)
@@ -2699,6 +2808,35 @@ export function install(rt) {
     } catch { /* best-effort */ }
   }
 
+  // 当前投递仍持有会话时，后来的子任务结果只能从收件箱读取。保留原投递边界，逐条等 user/message 确认。
+  function joinDelegationResults(agent, decision) {
+    const id = agent?.id ?? agent?.session?.id
+    const claim = activeClaims.get(id)
+    if (!claim || decision.kind !== 'enter' || stoppingWorkIds.has(claim.workId) || fallbackYieldedSessions.has(id)) return decision
+    const live = rt.live?.get(id)
+    // 首批仍在 DSH 队列里时不能再次投影。用户轮次在首批写入时就归还投递，后续回执继续走 steer。
+    if (!matchesActiveRetryDelivery(live?.info, claim)
+      || (!turnClaimsDeliveryKey(id, live.turn, claim.deliveryKey) && !live.carried)) return decision
+    const db = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
+    if (isStopped(db)) return decision
+    const work = db.getWork(claim.workId)
+    if (!activeClaimOwnsWork(db, claim, work) || work.revision !== claim.claimedRevision || !canJoinTurn(rt, work, agent)) return decision
+    if (work.kind !== 'foreground' && decision.messages.some(isWakingPreStepMessage)) return decision
+    const rows = db.listInbox(work.workId, { afterSeq: claim.claimedInboxSeq, unreadOnly: true, includeNotes: false })
+    const replies = []
+    for (const row of rows) {
+      if (!isDelegationResult(db, work, row)) break
+      if (decision.messages.some(m => m.source?.coordWorkId === work.workId && m.source.coordExactSeq === row.seq)) continue
+      replies.push(inboxMessage(work, [row], {
+        deliveryKey: `coord-result:${work.workId}:${row.seq}`,
+        coordExactSeq: row.seq,
+        coordClaimToken: claim.claimToken,
+        coordRevision: claim.claimedRevision,
+      }))
+    }
+    return replies.length ? { ...decision, messages: [...decision.messages, ...replies] } : decision
+  }
+
   async function dispatchClaimedWork(claim, { onError, syncCallerWaiting = false } = {}) {
     const coordDb = rt.coordDb
     const dispatchLease = rt.teamWriteLease?.()
@@ -2837,63 +2975,13 @@ export function install(rt) {
         }
       }
 
-      const body = formatInboxBatch(work, unreadMessages)
-      const lastMsg = unreadMessages.at(-1)
-      const msgPayload = lastMsg?.payload ?? {}
-      const extraSource = msgPayload.source && typeof msgPayload.source === 'object' ? msgPayload.source : {}
-      const images = unreadMessages.flatMap(m => (Array.isArray(m.payload?.images) ? m.payload.images : []))
-      const files = unreadMessages.flatMap(m => [
-        ...(Array.isArray(m.payload?.files) ? m.payload.files : []),
-        ...(Array.isArray(m.payload?.workMeta?.files) && !Array.isArray(m.payload?.files) ? m.payload.workMeta.files : []),
-      ])
-      const resolvedRole = msgPayload.role
-        ?? msgPayload.callMeta?.role
-        ?? msgPayload.workMeta?.role
-        ?? (lastMsg?.kind === 'ask' ? 'ask_back' : lastMsg?.kind === 'answer' ? 'answer' : lastMsg?.kind === 'result' ? 'reply' : 'request')
-      const resolvedRoomId = msgPayload.roomId ?? msgPayload.workMeta?.roomId ?? work.roomId
-      const resolvedImOrigin = msgPayload.imOrigin ?? msgPayload.workMeta?.imOrigin ?? work.imOrigin
-      const resolvedWorkRef = msgPayload.workRef ?? msgPayload.source?.workRef ?? work.workRef
-      const resolvedReplyTo = msgPayload.replyTo ?? msgPayload.source?.replyTo
-      const resolvedSenderName = msgPayload.senderName ?? msgPayload.source?.senderName ?? rt.botOf?.(lastMsg?.senderBotId)?.name
-      const resolvedLength = typeof msgPayload.length === 'number'
-        ? msgPayload.length
-        : (typeof msgPayload.workMeta?.length === 'number' ? msgPayload.workMeta.length : undefined)
-      const resolvedDisplayLength = typeof msgPayload.displayLength === 'number'
-        ? msgPayload.displayLength
-        : (typeof msgPayload.workMeta?.displayLength === 'number' ? msgPayload.workMeta.displayLength : undefined)
-      const resolvedWorkField = work.kind !== 'foreground'
-        ? work.workId
-        : (typeof msgPayload.work === 'string' && !msgPayload.work.startsWith('fg:') ? msgPayload.work : undefined)
-      const exchangeId = msgPayload.exchangeId ?? deliveryKey
-      const message = createUserMessage({
-        content: [
-          { type: 'text', text: body || '(continue work)' },
-          ...images.map(attachment => ({ type: 'image', attachment })),
-          ...files.map(attachment => ({ type: 'file', attachment })),
-        ],
-        source: {
-          ...extraSource,
-          kind: SOURCE_KIND,
-          form: 'relay',
-          role: resolvedRole,
-          exchangeId,
-          transferId: msgPayload.transferId ?? extraSource.transferId ?? deliveryKey,
-          idempotencyKey: deliveryKey,
-          coordWorkId: work.workId,
-          coordThroughSeq: throughSeq,
-          coordRevision: claimedRevision,
-          coordClaimToken: claimToken,
-          coordDeliveryKey: deliveryKey,
-          ...(resolvedWorkField ? { work: resolvedWorkField } : {}),
-          ...(resolvedRoomId ? { roomId: resolvedRoomId } : {}),
-          ...(resolvedWorkRef ? { workRef: resolvedWorkRef } : {}),
-          ...(resolvedReplyTo ? { replyTo: resolvedReplyTo } : {}),
-          ...(resolvedSenderName ? { senderName: resolvedSenderName } : {}),
-          ...(resolvedImOrigin ? { imOrigin: resolvedImOrigin } : {}),
-          ...(resolvedLength !== undefined ? { length: resolvedLength } : {}),
-          ...(resolvedDisplayLength !== undefined ? { displayLength: resolvedDisplayLength } : {}),
-          ...(lastMsg?.senderBotId ? { senderSessionId: lastMsg.senderBotId } : {}),
-        },
+      const msgPayload = unreadMessages.at(-1)?.payload ?? {}
+      const message = inboxMessage(work, unreadMessages, {
+        deliveryKey,
+        coordThroughSeq: throughSeq,
+        coordRevision: claimedRevision,
+        coordClaimToken: claimToken,
+        coordDeliveryKey: deliveryKey,
       })
 
       const latestBeforeSend = coordDb.getWork(work.workId)
@@ -2922,9 +3010,12 @@ export function install(rt) {
         releaseClaimRecord(sessionId, claimRecord)
         return 'stopped'
       }
-      const useSteer = msgPayload.steer === true && cliCap?.supportsSteer !== false
+      const joinResult = work.kind === 'foreground' && !fallbackYieldedSessions.has(sessionId)
+        && canJoinTurn(rt, latestBeforeSend, agent) && unreadMessages.every(row => isDelegationResult(coordDb, latestBeforeSend, row))
+      const useSteer = (msgPayload.steer === true || joinResult) && cliCap?.supportsSteer !== false
       sendAttempted = true
       if (useSteer && typeof agent.steer === 'function') {
+        if (joinResult) claimRecord.joinedReply = true
         agent.steer(message, { idempotencyKey: deliveryKey })
       } else {
         agent.followup(message, { idempotencyKey: deliveryKey })
@@ -3179,6 +3270,29 @@ export function install(rt) {
     })
   }
 
+  // 用户插话可能跳过 turn/end。用户或目标发起的轮次写入回执后即可归还前台投递。
+  function consumeJoinedReply(db, { sessionId, source, turn }) {
+    const live = rt.live?.get(sessionId)
+    if (!Number.isInteger(turn) || live?.turn !== turn) return false
+    if (live.info === undefined ? !live.userInput : live.info.role !== 'private-goal') return false
+    const claim = activeClaims.get(sessionId)
+    if (!claim?.joinedReply || !matchesActiveRetryDelivery(source, claim) || source.idempotencyKey !== claim.deliveryKey
+      || source.coordThroughSeq !== claim.claimedInboxSeq || stoppingWorkIds.has(claim.workId)) return false
+    const work = db.getWork(claim.workId)
+    if (work?.kind !== 'foreground' || work.sessionId !== sessionId || !activeClaimOwnsWork(db, claim, work)) return false
+    const result = db.yieldWork({
+      workId: claim.workId,
+      claimToken: claim.claimToken,
+      expectedRevision: claim.claimedRevision,
+      expectedInboxSeq: claim.claimedInboxSeq,
+      ackThroughSeq: claim.claimedInboxSeq,
+    })
+    if (!result.yielded && !result.requeued) return false
+    releaseClaimRecord(sessionId, claim)
+    if (result.requeued) queueMicrotask(() => void kickScheduler({ workId: claim.workId }))
+    return true
+  }
+
   // Normalized turn lifecycle handler invoked by `turns.js`.
   function notifyTurnLifecycle(event) {
     const coordDb = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
@@ -3206,11 +3320,27 @@ export function install(rt) {
       if (src?.coordWorkId && Number.isInteger(src.coordExactSeq)) {
         // Single-row exact direct-message ack (e.g. `deliverToTask` follow-up):
         // NEVER marks earlier unread `result`/`answer`/`note` messages read.
-        try { coordDb.ackInboxSeq(src.coordWorkId, src.coordExactSeq, { turn: event.turn }) } catch {}
+        try {
+          const joined = src.idempotencyKey === `coord-result:${src.coordWorkId}:${src.coordExactSeq}`
+          const work = coordDb.ackInboxSeq(src.coordWorkId, src.coordExactSeq, { turn: event.turn, ...(joined ? { claimToken: src.coordClaimToken } : {}) })
+          if (joined) {
+            const rows = coordDb.listInbox(src.coordWorkId, { afterSeq: src.coordExactSeq - 1, limit: 1 })
+            if (rows[0]?.seq === src.coordExactSeq) markBatchPairExchangesDelivered(work, rows, sessionId)
+          }
+        } catch (error) {
+          rt.warn?.('ds-bot: 确认单条协作消息失败 %s: %s', src.coordWorkId, error?.message ?? error)
+        }
       }
       if (src?.coordWorkId && Number.isInteger(src.coordThroughSeq)) {
-        try { coordDb.ackInbox(src.coordWorkId, src.coordThroughSeq, { turn: event.turn }) } catch {}
-        markWorkDeliveredPairs(src.coordWorkId, src.coordThroughSeq, sessionId)
+        try {
+          const reply = src.kind === SOURCE_KIND && src.role === 'reply' && !src.roomId && !src.work && src.coordClaimToken
+          if (!reply || !consumeJoinedReply(coordDb, event)) {
+            coordDb.ackInbox(src.coordWorkId, src.coordThroughSeq, { turn: event.turn, ...(reply ? { claimToken: src.coordClaimToken } : {}) })
+          }
+          markWorkDeliveredPairs(src.coordWorkId, src.coordThroughSeq, sessionId)
+        } catch (error) {
+          rt.warn?.('ds-bot: 确认协作消息失败 %s: %s', src.coordWorkId, error?.message ?? error)
+        }
       }
       const pendingAck = pendingFallbackNoteAcks.get(sessionId)
       if (pendingAck && src?.coordNoteSeq !== undefined && Array.isArray(pendingAck.entries)) {

@@ -221,7 +221,7 @@ async function bootRealRuntime(tag, { bots, llmHandler, warn } = {}) {
       const src = event.data.source
       const entry = rt.live.get(sid)
       if (entry) {
-        if (src?.kind === SOURCE_KIND) {
+        if (src?.kind === SOURCE_KIND && !entry.userInput && entry.info === undefined) {
           entry.info = src
           entry.kind = src.role === 'reply' ? 'reply' : 'request'
         } else if (src?.kind === REPLY_KIND && src.coordDirectContinuation === true) {
@@ -238,6 +238,7 @@ async function bootRealRuntime(tag, { bots, llmHandler, warn } = {}) {
       if (text !== '') lastText.set(sid, text)
     } else if (event.type === 'turn/end') {
       const text = lastText.get(sid) ?? ''
+      const info = rt.live.get(sid)?.info
       openTurn.delete(sid)
       rt.live.delete(sid)
       const kind = event.data.reason.kind
@@ -246,6 +247,8 @@ async function bootRealRuntime(tag, { bots, llmHandler, warn } = {}) {
         sessionId: sid,
         turn: event.data.turn,
         reasonKind: kind,
+        info,
+        isUserTurn: info === undefined,
         text,
       })
     }
@@ -464,6 +467,408 @@ describe('#2947 answer_work reliable resume and stranded running work recovery',
     assert.match(workerWork.resultSummary ?? '', /FINAL_REPORT_2947/)
 
     await waitUntil(() => env.llmCalls.some(c => c.sessionId === 'sess-main' && c.userTexts.some(t => t.includes('FINAL_REPORT_2947'))))
+  })
+
+  it('分派方在同一轮的后续模型调用读到两份结果，用户排队消息留到下一轮', async () => {
+    const release = [Promise.withResolvers(), Promise.withResolvers()]
+    const finish = [Promise.withResolvers(), Promise.withResolvers()]
+    const mainCalls = []
+    const env = await bootRealRuntime('running-delegator', {
+      bots: {
+        main: { id: 'main', name: 'Chief', role: 'main', sessionId: 'sess-main' },
+        builder: { id: 'builder', name: 'Builder', role: 'member', sessionId: 'sess-builder' },
+        editor: { id: 'editor', name: 'Editor', role: 'member', sessionId: 'sess-editor' },
+      },
+      llmHandler: async function* (options, entry) {
+        if (options.sessionId === 'sess-builder' || options.sessionId === 'sess-editor') {
+          const builder = options.sessionId === 'sess-builder'
+          await finish[builder ? 0 : 1].promise
+          return yield* textStream(builder ? 'BUILDER_RESULT' : 'EDITOR_RESULT')
+        }
+        mainCalls.push(entry.userTexts.join('\n'))
+        if (entry.callIndex === 1) return yield* toolCallStream('delegate-build', 'delegate_work', { to: 'Builder', goal: '检查产物' })
+        if (entry.callIndex === 2) {
+          await release[0].promise
+          return yield* toolCallStream('delegate-edit', 'delegate_work', { to: 'Editor', goal: '核对文案' })
+        }
+        if (entry.callIndex === 3) {
+          await release[1].promise
+          return yield* toolCallStream('check-team', 'list_bots')
+        }
+        yield* textStream('已汇总')
+      },
+    })
+    const main = env.ctx.agents.get('sess-main')
+    const send = text => main.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    const done = botId => env.rt.coordDb.listWorks({ botId }).some(w => w.kind === 'task' && w.status === 'done')
+    try {
+      send('分别委派两项工作')
+      await waitUntil(() => mainCalls.length === 2)
+      send('QUEUED_USER_MESSAGE')
+      finish[0].resolve()
+      await waitUntil(() => done('builder'))
+      await env.rt.kickScheduler()
+      assert.equal(env.rt.coordDb.listInbox('fg:main', { unreadOnly: true }).length, 1)
+      release[0].resolve()
+      await waitUntil(() => mainCalls.length === 3)
+      assert.match(mainCalls[2], /BUILDER_RESULT/)
+      assert.equal(env.rt.coordDb.listInbox('fg:main', { unreadOnly: true }).length, 0)
+      finish[1].resolve()
+      await waitUntil(() => done('editor'))
+      await env.rt.kickScheduler()
+      assert.equal(env.rt.coordDb.listInbox('fg:main', { unreadOnly: true }).length, 1)
+      release[1].resolve()
+      await waitUntil(() => mainCalls.length >= 5)
+      await main.whenIdle()
+      for (const marker of ['BUILDER_RESULT', 'EDITOR_RESULT']) assert.equal(mainCalls[3].split(marker).length, 2)
+      assert.doesNotMatch(mainCalls[3], /QUEUED_USER_MESSAGE/)
+      assert.match(mainCalls[4], /QUEUED_USER_MESSAGE/)
+      assert.equal(mainCalls.length, 5)
+      assert.equal(main.session.snapshotEvents().filter(event => event.type === 'turn/start').length, 2)
+      assert.equal(env.rt.coordDb.listInbox('fg:main', { unreadOnly: true }).length, 0)
+      assert.equal(env.rt.hasActiveSessionClaim(main.id), false)
+    } finally {
+      for (const gate of [...finish, ...release]) gate.resolve()
+    }
+  })
+
+  async function startPendingDelegation() {
+    const main = makeFakeAgent('sess-main')
+    const worker = makeFakeAgent('sess-worker')
+    const { rt } = makeHostStub('completed-delegation', {
+      bots: {
+        main: { id: 'main', name: 'Chief', role: 'main', sessionId: main.id },
+        worker: { id: 'worker', name: 'Builder', role: 'member', sessionId: worker.id },
+      },
+      agentsMap: new Map([[main.id, main], [worker.id, worker]]),
+    })
+    const delegate = rt.teamTools.find(tool => tool.name === 'delegate_work')
+    await delegate.execute({ to: 'Builder', goal: '核对构建结果' }, { agent: main })
+    const { msg } = worker.followups[0]
+    const finish = async (request, turn) => {
+      rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: worker.id, turn })
+      rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn, source: request.source })
+      rt.notifyTurnLifecycle({ type: 'turn/ended', sessionId: worker.id, turn, info: request.source, text: `结果 ${turn}` })
+      await rt.kickScheduler()
+    }
+    return { main, worker, rt, msg, id: msg.source.coordWorkId, delegate, finish }
+  }
+
+  it('第二份结果早于第一份确认时，释放前台投递只确认第一份，第二份继续送到当前轮', async () => {
+    const { main, worker, rt, msg, delegate, finish } = await startPendingDelegation()
+    main.status = 'running'
+    rt.live.set(main.id, { turn: 1, userInput: true })
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: main.id, turn: 1 })
+    await finish(msg, 1)
+    await delegate.execute({ to: 'Builder', goal: '复核发布说明' }, { agent: main })
+    await finish(worker.followups[1].msg, 2)
+    const unread = () => rt.coordDb.listInbox('fg:main', { unreadOnly: true }).map(row => row.payload.replyTo)
+    assert.equal(main.followups.length, 1)
+    assert.deepEqual(unread(), worker.followups.map(item => item.msg.source.coordWorkId))
+    const read = index => rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: main.id, turn: 1, source: main.followups[index].msg.source })
+    read(0)
+    await rt.kickScheduler()
+    assert.deepEqual(unread(), [worker.followups[1].msg.source.coordWorkId])
+    assert.equal(main.followups.length, 2)
+    assert.ok(main.followups.every(item => item.steer))
+    assert.match(textOf(main.followups[1].msg.content), /结果 2/)
+    assert.doesNotMatch(textOf(main.followups[1].msg.content), /结果 1/)
+    read(1)
+    await rt.kickScheduler()
+    assert.deepEqual(unread(), [])
+    assert.equal(rt.hasActiveSessionClaim(main.id), false)
+    assert.equal(main.followups.length, 2)
+  })
+
+  it('分派方处理第一份回执时，从下一步读到后续结果且不另开一轮', async () => {
+    const finish = [Promise.withResolvers(), Promise.withResolvers()]
+    const release = Promise.withResolvers()
+    const calls = []
+    const env = await bootRealRuntime('reply-in-progress', {
+      bots: {
+        main: { id: 'main', name: 'Chief', role: 'main', sessionId: 'sess-main' },
+        builder: { id: 'builder', name: 'Builder', role: 'member', sessionId: 'sess-builder' },
+        editor: { id: 'editor', name: 'Editor', role: 'member', sessionId: 'sess-editor' },
+      },
+      llmHandler: async function* (options, entry) {
+        if (options.sessionId !== 'sess-main') {
+          const builder = options.sessionId === 'sess-builder'
+          await finish[builder ? 0 : 1].promise
+          return yield* textStream(builder ? 'BUILD_READY' : 'EDIT_READY')
+        }
+        calls.push(entry.userTexts.join('\n'))
+        if (entry.callIndex === 1) {
+          await release.promise
+          return yield* toolCallStream('team-check', 'list_bots')
+        }
+        yield* textStream('已核对两份结果')
+      },
+    })
+    const { rt, ctx } = env
+    const main = ctx.agents.get('sess-main')
+    const delegate = rt.teamTools.find(tool => tool.name === 'delegate_work')
+    const unread = () => rt.coordDb.listInbox('fg:main', { unreadOnly: true })
+    try {
+      await delegate.execute({ to: 'Builder', goal: '检查产物' }, { agent: main })
+      await delegate.execute({ to: 'Editor', goal: '核对文案' }, { agent: main })
+      finish[0].resolve()
+      await waitUntil(() => calls.length === 1)
+      assert.match(calls[0], /BUILD_READY/)
+      assert.equal(rt.hasActiveSessionClaim(main.id), true)
+      finish[1].resolve()
+      await waitUntil(() => unread().length === 1)
+      await rt.kickScheduler()
+      assert.equal(unread()[0].senderBotId, 'editor')
+      release.resolve()
+      await waitUntil(() => calls.length >= 2)
+      await main.whenIdle()
+      await rt.kickScheduler()
+      assert.equal(calls[1].split('BUILD_READY').length, 2)
+      assert.equal(calls[1].split('EDIT_READY').length, 2)
+      const events = main.session.snapshotEvents()
+      assert.equal(events.filter(event => event.type === 'turn/start').length, 1)
+      assert.equal(events.filter(event => event.type === 'user/message' && event.data.source?.coordExactSeq === 2).length, 1)
+      assert.equal(unread().length, 0)
+      assert.equal(rt.hasActiveSessionClaim(main.id), false)
+      assert.equal(rt.coordDb.getForegroundWork('main').status, 'idle')
+    } finally {
+      for (const gate of [...finish, release]) gate.resolve()
+    }
+  })
+
+  it('分派方在用户轮次读完回执就释放投递，插话跳过结束通知也能收到下一份', async () => {
+    const { main, worker, rt, msg, delegate, finish } = await startPendingDelegation()
+    main.status = 'running'
+    rt.live.set(main.id, { turn: 1, userInput: true })
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: main.id, turn: 1 })
+    await finish(msg, 1)
+    const first = main.followups[0]
+    assert.equal(first.steer, true)
+    assert.equal(rt.hasActiveSessionClaim(main.id), true)
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: main.id, turn: 1, source: first.msg.source })
+    assert.equal(rt.hasActiveSessionClaim(main.id), false)
+    assert.equal(rt.coordDb.getForegroundWork('main').status, 'idle')
+
+    rt.live.set(main.id, { turn: 2, userInput: true })
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: main.id, turn: 2 })
+    await delegate.execute({ to: 'Builder', goal: '核对下一份文档' }, { agent: main })
+    await finish(worker.followups[1].msg, 2)
+    assert.equal(main.followups.length, 2)
+    assert.equal(main.followups[1].steer, true)
+    assert.match(textOf(main.followups[1].msg.content), /结果 2/)
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: main.id, turn: 1, source: first.msg.source })
+    assert.equal(rt.hasActiveSessionClaim(main.id), true)
+    assert.equal(rt.coordDb.listInbox('fg:main', { unreadOnly: true }).length, 1)
+  })
+
+  it('私聊目标只有当前运行的轮次能提前收到结果，暂停和旧轮次仍排队', async () => {
+    for (const mode of ['active', 'paused', 'stale']) {
+      const { main, rt, msg, finish } = await startPendingDelegation()
+      const goal = { schema: 1, id: 'goal', activation: 'host', runId: 'current', status: 'active' }
+      rt.botOf('main').extras = { goal }
+      rt.extraGoalView = () => ({ id: goal.id, status: mode === 'paused' ? 'paused' : 'active' })
+      const info = { kind: SOURCE_KIND, role: 'private-goal', goalId: goal.id, activation: goal.activation, runId: mode === 'stale' ? 'previous' : goal.runId }
+      main.status = 'running'
+      rt.live.set(main.id, { turn: 1, info })
+      rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: main.id, turn: 1 })
+      rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: main.id, turn: 1, source: info })
+      await finish(msg, 1)
+      assert.equal(main.followups.length, 1, mode)
+      const delivery = main.followups[0]
+      assert.equal(delivery.steer === true, mode === 'active', mode)
+      if (mode === 'active') {
+        rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: main.id, turn: 1, source: delivery.msg.source })
+        assert.equal(rt.hasActiveSessionClaim(main.id), false)
+        assert.equal(rt.live.get(main.id).info, info)
+      }
+      assert.equal(rt.coordDb.listInbox('fg:main', { unreadOnly: true }).length, mode === 'active' ? 0 : 1, mode)
+    }
+  })
+
+  it('空闲执行方只唤醒原队列中唯一的未读委派，不提前送出用户排队消息', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    const queued = createUserMessage({ content: [{ type: 'text', text: '排队私聊' }], source: { kind: 'user' } })
+    worker.inbox.nextTurn.push(msg, queued)
+    const wakes = []
+    rt.redriveInbox = agent => { wakes.push(...agent.inbox.nextTurn); return true }
+    rt.reconcileScheduler()
+    assert.deepEqual(wakes, [])
+    assert.deepEqual(worker.inbox.nextTurn, [msg, queued])
+    worker.inbox.nextTurn.pop()
+    rt.waitsForApproval = () => true
+    rt.reconcileScheduler()
+    assert.deepEqual(wakes, [])
+    rt.waitsForApproval = () => false
+    rt.reconcileScheduler()
+    rt.reconcileScheduler()
+    assert.deepEqual(wakes, [msg])
+    assert.equal(rt.coordDb.getWork(id).activeDeliveryKey, msg.source.coordDeliveryKey)
+    assert.equal(rt.coordDb.listInbox(id, { unreadOnly: true }).length, 1)
+    assert.equal(main.followups.length, 0)
+  })
+
+  it('执行方同一轮含用户私聊时，巡检不能把私聊回答交给分派方', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    worker.session.snapshotEvents = () => [
+      { type: 'turn/start', seq: 0, data: { turn: 1 } },
+      { type: 'user/message', seq: 1, data: msg },
+      { type: 'user/message', seq: 2, data: { source: { kind: 'user' } } },
+      { type: 'assistant/message', seq: 3, data: { message: { content: [{ type: 'text', text: '私聊回答' }] } } },
+      { type: 'turn/end', seq: 4, data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 1, source: msg.source })
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    await rt.kickScheduler()
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    assert.equal(rt.coordDb.listInbox('fg:main').length, 0)
+    assert.equal(main.followups.length, 0)
+    assert.equal(worker.followups.length, 1)
+  })
+
+  it('执行方仍在重试或工具结果不确定时，巡检不把进度说明当成完成回执', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    const events = [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'user/message', data: msg },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '正在检查' }] } } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+    worker.session.snapshotEvents = () => events.map((event, seq) => ({ ...event, seq }))
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 1, source: msg.source })
+    rt.live.set(worker.id, { retrying: true })
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    rt.live.delete(worker.id)
+    events.splice(3, 0,
+      { type: 'tool/call', data: { callId: 'check', name: 'check' } },
+      { type: 'tool/result', data: { callId: 'check', error: { code: 'TOOL_OUTCOME_UNKNOWN' } } },
+    )
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    await rt.kickScheduler()
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    assert.equal(main.followups.length, 0)
+    assert.equal(worker.followups.length, 1)
+  })
+
+  it('后续轮次继续处理同一委派或原记录有缺口时，不用早先的回答结算', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    const events = [
+      { type: 'turn/start', seq: 0, data: { turn: 1 } },
+      { type: 'user/message', seq: 1, data: msg },
+      { type: 'assistant/message', seq: 2, data: { message: { content: [{ type: 'text', text: '初步检查完成' }] } } },
+      { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'turn/start', seq: 4, data: { turn: 2 } },
+      { type: 'user/message', seq: 5, data: { source: { kind: SOURCE_KIND, role: 'answer', coordWorkId: id } } },
+      { type: 'turn/end', seq: 6, data: { turn: 2, reason: { kind: 'completed' } } },
+    ]
+    worker.session.snapshotEvents = () => events
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 1, source: msg.source })
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: worker.id, turn: 2 })
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    events[5].data.source = { kind: 'user' }
+    events[2].seq = 3
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    await rt.kickScheduler()
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    assert.equal(main.followups.length, 0)
+    assert.equal(worker.followups.length, 1)
+  })
+
+  it('执行方后来的私聊更新了活动轮次，巡检仍只认原委派轮次的答案', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    const user = { kind: 'user' }
+    const events = [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'user/message', data: msg },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '原任务答案' }] } } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'turn/start', data: { turn: 2 } },
+      { type: 'user/message', data: { source: user } },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '另一轮私聊' }] } } },
+    ]
+    worker.session.snapshotEvents = () => events.map((event, seq) => ({ ...event, seq }))
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: worker.id, turn: 1 })
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 1, source: msg.source })
+    rt.live.set(worker.id, { turn: 2, userInput: true })
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: worker.id, turn: 2 })
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 2, source: user })
+    assert.equal(rt.coordDb.getWork(id).activeTurn, 2)
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    events.push({ type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+    rt.live.delete(worker.id)
+    rt.notifyTurnLifecycle({ type: 'turn/ended', sessionId: worker.id, turn: 2, isUserTurn: true, text: '另一轮私聊' })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    await rt.kickScheduler()
+    assert.equal(rt.coordDb.getWork(id).status, 'done')
+    assert.equal(worker.followups.length, 1)
+    assert.equal(main.followups.length, 1)
+    assert.match(textOf(main.followups[0].msg.content), /原任务答案/)
+    assert.doesNotMatch(textOf(main.followups[0].msg.content), /另一轮私聊/)
+  })
+
+  it('DSH 已空闲但插件残留原轮次时，只在宿主确认轮次已关闭后恢复答案', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    const events = [
+      { type: 'turn/start', seq: 0, data: { turn: 1 } },
+      { type: 'user/message', seq: 1, data: msg },
+      { type: 'assistant/message', seq: 2, data: { message: { content: [{ type: 'text', text: '已完成核对' }] } } },
+      { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+    const agents = rt.ctx.get('agents')
+    const get = rt.ctx.get
+    rt.ctx.get = name => name === 'agents' ? agents : get(name)
+    worker.session.snapshotEvents = () => events
+    rt.live.set(worker.id, { turn: 1, info: msg.source })
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: worker.id, turn: 1 })
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 1, source: msg.source })
+    agents.turnBoundaryOf = () => ({ openTurnStartSeq: 0 })
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    assert.equal(rt.live.get(worker.id).turn, 1)
+    agents.turnBoundaryOf = () => ({ openTurnStartSeq: null })
+    worker.status = 'running'
+    await rt.recoverStrandedRunningWorkAsync(id, { kick: true })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    worker.status = 'idle'
+    rt.reconcileScheduler()
+    await waitUntil(() => main.followups.length === 1)
+    assert.match(textOf(main.followups[0].msg.content), /已完成核对/)
+    assert.equal(rt.live.get(worker.id)?.turn, undefined)
+    assert.equal(rt.coordDb.getWork(id).status, 'done')
+    assert.equal(worker.followups.length, 1)
+  })
+
+  it('执行方已完成但漏掉结算通知时，巡检只回传原任务答案一次', async () => {
+    const { main, worker, rt, msg, id } = await startPendingDelegation()
+    const events = [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'user/message', data: msg },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '开始核对' }] } } },
+      { type: 'tool/call', data: { callId: 'check', name: 'check' } },
+      { type: 'tool/result', data: { callId: 'check' } },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '构建完成，产物为 A' }] } } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+    worker.session.snapshotEvents = () => events.map((event, seq) => ({ ...event, seq }))
+    rt.notifyTurnLifecycle({ type: 'turn/started', sessionId: worker.id, turn: 1 })
+    rt.notifyTurnLifecycle({ type: 'turn/user-message', sessionId: worker.id, turn: 1, source: msg.source })
+    assert.equal(rt.coordDb.getWork(id).status, 'running')
+    assert.equal(rt.coordDb.listInbox(id, { unreadOnly: true }).length, 0)
+    rt.reconcileScheduler()
+    await waitUntil(() => main.followups.length === 1)
+    const reply = main.followups[0].msg
+    assert.equal(reply.source.replyTo, id)
+    assert.match(textOf(reply.content), /开始核对\n\n构建完成，产物为 A/)
+    assert.equal(rt.coordDb.getWork(id).status, 'done')
+    assert.equal(rt.hasActiveWorkClaim(id), false)
+    rt.notifyTurnLifecycle({ type: 'turn/ended', sessionId: worker.id, turn: 1, info: msg.source, text: '迟到的重复通知' })
+    await rt.kickScheduler()
+    assert.equal(worker.followups.length, 1)
+    assert.equal(main.followups.length, 1)
+    assert.equal(rt.coordDb.listInbox('fg:main').filter(row => row.kind === 'result').length, 1)
   })
 
   it('recovers a work stranded in running with an open ask wait when answer_work runs', async () => {

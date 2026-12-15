@@ -1,0 +1,168 @@
+import { HANDOFF_ACK, isSilentTurnText, SOURCE_KIND } from '../constants.js'
+import { isContextOnlySource } from '../context-messages.js'
+import { absoluteLinks } from '../links.js'
+import { stripReasoning } from '../text.js'
+import { writesToolCall } from '../turns.js'
+
+// 同一个私聊可能同时承载用户对话与另一项委派，不能仅凭会话编号认领结果。
+export const isPrivateDelegation = work => work?.kind === 'task' && work.originKind === 'bot'
+  && !!work.parentWorkId && !work.roomId && !work.apiRunId && !work.meta?.fromRoom
+
+export function privateChatReady(rt, work, sessionId) {
+  if (!sessionId || work.sessionId !== sessionId || work.roomId || work.apiRunId
+    || rt.chatOwners?.get(sessionId) !== work.botId || rt.chatOf?.(work.botId) !== sessionId
+    || rt.groupOwners?.has(sessionId) || rt.taskOwners?.has(sessionId)) return false
+  const live = rt.live?.get(sessionId)
+  if (live?.retrying || live?.cut || live?.carry || live?.switched) return false
+  const bot = rt.botOf?.(work.botId)
+  return !!bot && !(bot.blocked && !bot.blocked.roomId) && !bot.failures?.[sessionId]
+    && !rt.isSwitchingPart?.(sessionId) && !rt.state?.switching?.[sessionId] && !rt.isHandingOff?.(sessionId)
+    && !rt.hasPendingHandback?.(sessionId) && rt.effortReplayTurn?.(sessionId) === undefined
+    && !rt.waitsForApproval?.(sessionId) && !rt.hasPendingApproval?.(sessionId)
+    && !rt.state?.questions?.[sessionId] && !rt.state?.views?.[sessionId]
+    && !rt.isAdoptingLiveWork?.() && rt.startupDispatchHoldReason?.(work) === undefined
+}
+
+export function isDelegationResult(db, work, row) {
+  const payload = row.payload
+  if (row.kind !== 'result' || row.archived || !row.callId || !payload?.replyTo
+    || payload.role !== 'reply' || payload.roomId || payload.workMeta?.roomId || payload.visibleScope === 'room'
+    || payload.returnAddress !== work.logicalAddress || (payload.sessionId && payload.sessionId !== work.sessionId)) return false
+  const call = db.getCall(row.callId)
+  if (call?.parentWorkId !== work.workId || call.callerBotId !== work.botId || call.roomId
+    || call.childWorkId !== payload.replyTo || call.calleeBotId !== row.senderBotId
+    || call.returnAddress !== work.logicalAddress || call.status !== payload.outcome || call.deliveryStatus !== 'delivered') return false
+  const child = db.getWork(call.childWorkId)
+  return isPrivateDelegation(child) && child.parentWorkId === work.workId && child.botId === row.senderBotId
+    && child.status === call.status
+}
+
+export function canJoinTurn(rt, work, agent) {
+  const id = agent?.id ?? agent?.session?.id
+  const live = rt.live?.get(id)
+  if (agent?.status !== 'running' || !Number.isInteger(live?.turn) || live.turn < 0
+    || work.status !== 'running' || work.executionKind !== 'dsh' || !privateChatReady(rt, work, id)) return false
+  const capability = rt.localAgentCapability?.(work.botId)
+  if (capability?.isLocalAgent || capability?.supportsSteer === false) return false
+  if (work.kind === 'foreground') {
+    if (live.info === undefined) return live.userInput === true
+    if (live.info.role === 'reply') return live.info.coordWorkId === work.workId
+    // 暂停后再恢复会更换 runId。旧续跑消息不能把新回执带入旧目标。
+    if (live.info.kind !== SOURCE_KIND || live.info.role !== 'private-goal') return false
+    const bot = rt.botOf(work.botId)
+    const goal = bot.extras?.goal
+    return !!goal?.id && !!goal.runId && !!goal.activation && rt.extraGoalView?.(bot)?.status === 'active'
+      && live.info.goalId === goal.id && live.info.runId === goal.runId && live.info.activation === goal.activation
+  }
+  return isPrivateDelegation(work) && live.info?.coordWorkId === work.workId && !live.userInput
+}
+
+function matchesOriginalDelivery(work, source) {
+  return source?.kind === SOURCE_KIND && !source.roomId && source.audience !== 'user' && !source.retried
+    && source.coordWorkId === work.workId && source.coordClaimToken === work.claimToken
+    && source.coordDeliveryKey === work.activeDeliveryKey && source.idempotencyKey === work.activeDeliveryKey
+    && source.coordThroughSeq === work.claimedInboxSeq && source.coordRevision === work.claimedRevision
+}
+
+// 漏掉 turn/end 时，插件里可能还留着一次已结束的投递。只把宿主明确关闭的同一轮交给巡检核实。
+export function closedDelegationEntry(rt, work, agents) {
+  const id = work.sessionId
+  const live = rt.live?.get(id)
+  if (!isPrivateDelegation(work) || !Number.isInteger(live?.turn) || live.turn !== work.activeTurn
+    || !matchesOriginalDelivery(work, live.info) || live.userInput || live.pending || live.askedBackWork
+    || live.joined?.length || live.later?.length || live.claimed?.length || live.calls?.size) return undefined
+  const agent = agents?.get?.(id)
+  if (agent?.status !== 'idle' || !agent.session || typeof agents.turnBoundaryOf !== 'function'
+    || agent.inbox?.nextStep?.length !== 0 || agent.inbox?.nextTurn?.length !== 0
+    || rt.hasSubagents?.(id) || rt.runningJobs?.(id)?.length || !privateChatReady(rt, work, id)) return undefined
+  try {
+    const boundary = agents.turnBoundaryOf(agent.session)
+    if (boundary?.openTurnStartSeq === null && (boundary.lastTurn == null || boundary.lastTurn === live.turn)) return live
+  } catch { /* 宿主无法确认边界时保留原轮次。 */ }
+}
+
+// redriveInbox 会重驱整个队列。仅允许尚未消费、属于当前投递的单条消息。
+export function parkedDelegation(rt, db, work, agent) {
+  const id = work.sessionId
+  if (agent?.status !== 'idle' || !privateChatReady(rt, work, id) || rt.live?.get(id)?.turn !== undefined
+    || rt.hasSubagents?.(id) || rt.runningJobs?.(id)?.length || work.revision !== work.claimedRevision
+    || work.lastConsumedSeq >= work.claimedInboxSeq) return false
+  const { nextStep, nextTurn } = agent.inbox ?? {}
+  if (!Array.isArray(nextStep) || !Array.isArray(nextTurn) || nextStep.length + nextTurn.length !== 1) return false
+  const source = (nextStep[0] ?? nextTurn[0])?.source
+  if (!matchesOriginalDelivery(work, source)) return false
+  const rows = db.listInbox(work.workId, { unreadOnly: true, includeNotes: false, limit: 2 })
+  if (rows.length !== 1 || rows[0].seq > work.claimedInboxSeq) return false
+  if (source.role === 'reply') return work.kind === 'foreground' && isDelegationResult(db, work, rows[0])
+  return isPrivateDelegation(work) && ['request', 'answer'].includes(source.role) && rows[0].kind === source.role
+}
+
+// 同一会话每次 turn/start 都会更新 activeTurn。只有后续轮次能确认为独立私聊时，才允许回到较早的投递。
+function onlyPrivateChatsSince(events, end, activeTurn) {
+  let turn = events[end].data.turn
+  let open = false
+  let userInput = false
+  for (let i = end + 1; i < events.length; i += 1) {
+    const event = events[i]
+    if (event.seq !== events[end].seq + i - end) return false
+    if (event.type === 'turn/start') {
+      if (open || !Number.isInteger(event.data?.turn) || event.data.turn <= turn) return false
+      turn = event.data.turn
+      open = true
+      userInput = false
+    } else if (event.type === 'user/message') {
+      const source = event.data?.source
+      if (source?.coordWorkId || source?.work || source?.joined?.length || source?.handoff) return false
+      if (isContextOnlySource(source)) continue
+      if (!open || source?.kind !== 'user') return false
+      userInput = true
+    } else if (event.type === 'turn/end') {
+      if (!open || !userInput || event.data?.turn !== turn || event.data.reason?.kind !== 'completed') return false
+      open = false
+    }
+  }
+  return !open && (activeTurn == null || activeTurn === turn)
+}
+
+// D2 只说明投递所在轮次已结束。还要从原始事件确认该轮独属于这次委派。
+export function completedDelegationTurn(work, status, events, inspect, folder) {
+  if (!Array.isArray(events) || !Number.isInteger(status.turn) || status.truncated || status.yielded
+    || (status.turnEndKind && status.turnEndKind !== 'completed') || status.interruptedTools?.length) return undefined
+  const start = events.findLastIndex(event => event.type === 'turn/start' && event.data?.turn === status.turn)
+  if (start < 0 || !Number.isInteger(events[start].seq)) return undefined
+  let info
+  const texts = []
+  let finalText
+  for (let i = start + 1; i < events.length; i += 1) {
+    const event = events[i]
+    if (event.type === 'turn/start' || event.seq !== events[start].seq + i - start) return undefined
+    if (event.type === 'user/message') {
+      const source = event.data?.source
+      if (source?.kind === 'user') return undefined
+      if (isContextOnlySource(source)) continue
+      if (info || !matchesOriginalDelivery(work, source) || !['request', 'answer', 'reply'].includes(source.role)) return undefined
+      info = source
+    }
+    if (event.type === 'tool/call' || event.type === 'tool/result') finalText = undefined
+    if (event.type === 'assistant/message') {
+      if (!info) return undefined
+      const blocks = event.data?.message?.content
+      if (!Array.isArray(blocks)) return undefined
+      const text = blocks.filter(block => block?.type === 'text' && typeof block.text === 'string' && block.text.trim())
+        .map(block => block.text).join('\n\n').trim()
+      finalText = blocks.some(block => block?.type === 'tool-call') ? undefined : text
+      if (text && text !== HANDOFF_ACK) texts.push(absoluteLinks(text, folder))
+    }
+    if (event.type !== 'turn/end') continue
+    if (!info || event.data?.turn !== status.turn || event.data.reason?.kind !== 'completed'
+      || (status.turnStartSeq != null && status.turnStartSeq !== events[start].seq)
+      || (status.turnEndSeq != null && status.turnEndSeq !== event.seq)
+      || !onlyPrivateChatsSince(events, i, work.activeTurn)) return undefined
+    // 只有进度文字、换段确认或待重试的文本工具调用，都不能用作最终答案。
+    if (!finalText || finalText === HANDOFF_ACK || isSilentTurnText(stripReasoning(finalText)) || writesToolCall(finalText)) return undefined
+    const original = inspect(events.slice(start, i + 1), { idempotencyKey: work.activeDeliveryKey })
+    if (original.status !== 'completed' || !original.consumed || original.interruptedTools?.length) return undefined
+    return { type: 'turn/ended', sessionId: work.sessionId, turn: status.turn, reasonKind: 'completed',
+      info, text: texts.join('\n\n'), toolCount: original.toolCalls, hadUserMessage: true }
+  }
+}

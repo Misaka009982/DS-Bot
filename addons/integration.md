@@ -14,7 +14,7 @@
 | 功能 | v0.4.12 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
-| Bot 协作、群目标、隐藏工作 | `coordination-db.js`、`dsh-adapter.js`、`resume.js`、`bot-tasks.js`、`groups.js`、`goals.js`、`steer.js` 和 `agent-commands.js` 沿用上游；增补通过现有数据库查询等待，不接入旧 `extraKeepForeground` 例外 |
+| Bot 协作、群目标、隐藏工作 | `dsh-adapter.js` 增补私聊委派回执的当轮读取和空闲恢复。沿用上游协作数据库、启动恢复、群聊调度和用户插话机制，不接入旧 `extraKeepForeground` 例外 |
 | 消息发送与旧后台任务 | 完全沿用上游主对话内 queue／steer 及隐藏委派保护，移除增补默认方式和覆盖模块；旧 Bot 后台任务按上游保留只读历史，退役工具不重新注册 |
 | 目标与换段 | 采用上游按钮、`/new-part`、`recoverNewPart` 和分段历史；移除 Manage 重复入口及独立创建逻辑。私聊目标仍由用户显式启动，手动干净换段暂停目标；主 Bot 回执与旧客户端仅作上游事务的受限调用方 |
 | 聊天与工具 | 保留上游桌面 Session 分页、订阅、输入框与专用卡片；普通工具继续按用户要求默认收成一条总数、单项标题、命令与输出三层。群聊增补订阅与上游一样只在群聊且有 feed 时启用 |
@@ -36,6 +36,7 @@
 | `ds-bot/src/host/extras/new-session.js` | 旧客户端与主 Bot 的上游换段适配，保留空闲保护、目标暂停和提交前授权校验；不再创建 Session 或维护分段链，客户端重复组件已删除 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
 | `ds-bot/src/host/extras/private-goal.js`、`ds-bot/src/client/extras/private-goal.js` | 用户显式启动的私聊持久目标、完成／阻塞记录、空闲续跑与停止保护；协议见 [private-goal.md](private-goal.md) |
+| `ds-bot/src/host/extras/delegation-replies.js` | 按私聊会话归属、父子调用、投递编号和原轮次核对委派消息。遇到审批、暂停、换段或来源不明时跳过自动处理 |
 | `ds-bot/src/host/extras/pending-work.js` | 通过上游逻辑地址和现有协作数据库检查等待、子工作及未读结果，不创建数据库；供目标、新建会话和归档共用 |
 | `ds-bot/src/host/extras/archive.js` | 24 小时归档候选、保护规则、公开归档接口和冷历史读取 |
 | `ds-bot/src/host/extras/log-page.js`、`tools.js` | 所有权检查、固定真实 throughSeq 的日志分页、PTC 子调用和工具详情；截止序号只取现有 Agent 或非激活投影 |
@@ -54,7 +55,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 40 个固定接入文件（103 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 41 个固定接入文件（112 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -63,6 +64,7 @@
 | `ds-bot/index.js` | 安装一个 `extras` 模块，保留上游模块顺序 |
 | `host/turns.js` | 结算后通知私聊目标，停止入口冻结后续续跑；阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery；保留上游事件轮次和空值处理 |
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护；附件通过 `extraConfirmSend` 复用上游最终落盘及换段检查 |
+| `host/dsh-adapter.js` | 私聊前台回执通过 `steer` 进入用户轮次或当前有效的私聊目标续跑轮次，写入 `user/message` 后释放本次投递。目标续跑需核对 `goalId`、`activation`、`runId` 和 `extraGoalView` 的启用状态。处理协作消息的轮次经 `agent/pre-step` 读取同一工作的后续结果，逐条确认。巡检对唯一未读委派调用 `redriveInbox`，对漏结算的专属任务轮次复用 `notifyTurnLifecycle`。插件残留运行状态时，须由空闲 Agent 的 `turnBoundaryOf` 确认该轮已关闭，才能恢复原答案并清理残留状态。回归见 `ds-bot/test/answer-work-resume-2947.test.js` |
 | `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
 | `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
 | `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
