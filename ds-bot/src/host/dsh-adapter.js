@@ -8,12 +8,13 @@ import { DISPATCH_ACTIVATION_CANCEL_TIMEOUT_MS, DISPATCH_ACTIVATION_TIMEOUT_MS, 
 import { TERMINAL_WORK_STATUSES } from './coordination-db.js'
 import { isContextOnlySource } from './context-messages.js'
 import { headOf, textOf } from './text.js'
-import { serviceOf } from './services.js'
+import { ensureSessionInboxFlushed, serviceOf } from './services.js'
+import { isForegroundReply } from '../shared/extras/delegation-replies.js'
 import { isMissingSessionError } from './threads.js'
 import { providerRetryAfterMsOf } from './overload.js'
 import { answerSender, BLOCKING_CODES } from './turns.js'
 import { terminalWorkResultText } from './work-result.js'
-import { canJoinTurn, closedDelegationEntry, completedDelegationTurn, isDelegationResult, isPrivateDelegation, parkedDelegation, privateChatReady } from './extras/delegation-replies.js'
+import { canJoinTurn, closedDelegationEntry, completedDelegationTurn, isDelegationResult, isPrivateDelegation, matchesDirectReply, matchesQueuedBatch, parkedDelegation, privateChatReady } from './extras/delegation-replies.js'
 
 const isWakingPreStepMessage = (msg) => {
   const src = msg?.source
@@ -2808,22 +2809,47 @@ export function install(rt) {
     } catch { /* best-effort */ }
   }
 
-  // 当前投递仍持有会话时，后来的子任务结果只能从收件箱读取。保留原投递边界，逐条等 user/message 确认。
+  // 审批或换段期间回执可能已进 next-turn。只借用已核实的原件，取消或拒绝本步时仍由原队列投递。
+  function queuedReplies(inbox, messages, db, work, claim, turn) {
+    if (work.kind !== 'foreground' || !inbox?.nextTurn?.length || typeof inbox.remove !== 'function') return []
+    // 工具完成通知只补充本轮上下文，其他新输入优先沿用宿主的归属判断。
+    if (messages.some(m => isWakingPreStepMessage(m) && !['tool-jobs', 'subagent-settled'].includes(m?.source?.kind))) return []
+    const replies = []
+    for (const message of inbox.nextTurn) {
+      const src = message.source
+      if (!message.id || !isForegroundReply(src, work.botId) || !src.idempotencyKey
+        || turnClaimsDeliveryKey(work.sessionId, turn, src.idempotencyKey)
+        || messages.some(item => matchesIdempotency(item.source, src.idempotencyKey))
+        || inbox.nextStep?.some(item => matchesIdempotency(item.source, src.idempotencyKey))
+        || replies.some(item => item.source.idempotencyKey === src.idempotencyKey)) continue
+      if (src.coordWorkId !== undefined) {
+        if (!matchesActiveRetryDelivery(src, claim) || !matchesQueuedBatch(db, work, src)) continue
+        claim.joinedReply = true
+      } else if (!matchesDirectReply(rt, db, work, src)) continue
+      // 旧版用 work 标识前台，turns.js 会把它当成其他任务的来信并在轮末补发。
+      replies.push(src.work === undefined ? message : { ...message, source: { ...src, work: undefined } })
+    }
+    return replies
+  }
+
   function joinDelegationResults(agent, decision) {
     const id = agent?.id ?? agent?.session?.id
     const claim = activeClaims.get(id)
-    if (!claim || decision.kind !== 'enter' || stoppingWorkIds.has(claim.workId) || fallbackYieldedSessions.has(id)) return decision
+    if (decision.kind !== 'enter' || fallbackYieldedSessions.has(id)) return decision
     const live = rt.live?.get(id)
-    // 首批仍在 DSH 队列里时不能再次投影。用户轮次在首批写入时就归还投递，后续回执继续走 steer。
-    if (!matchesActiveRetryDelivery(live?.info, claim)
-      || (!turnClaimsDeliveryKey(id, live.turn, claim.deliveryKey) && !live.carried)) return decision
+    const ownsTurn = matchesActiveRetryDelivery(live?.info, claim)
+      && (turnClaimsDeliveryKey(id, live.turn, claim.deliveryKey) || live.carried)
+    const botId = rt.chatOwners?.get(id)
+    if (!ownsTurn && (!botId || !agent.inbox?.nextTurn?.some(m => isForegroundReply(m.source, botId)))) return decision
     const db = typeof rt.existingCoordDb === 'function' ? rt.existingCoordDb() : rt.coordDb
     if (isStopped(db)) return decision
-    const work = db.getWork(claim.workId)
-    if (!activeClaimOwnsWork(db, claim, work) || work.revision !== claim.claimedRevision || !canJoinTurn(rt, work, agent)) return decision
+    const work = claim ? db.getWork(claim.workId) : db.getForegroundWork(botId)
+    if (!work || stoppingWorkIds.has(work.workId) || !canJoinTurn(rt, db, work, agent)) return decision
+    if (claim && (!activeClaimOwnsWork(db, claim, work) || work.revision !== claim.claimedRevision)) return decision
     if (work.kind !== 'foreground' && decision.messages.some(isWakingPreStepMessage)) return decision
-    const rows = db.listInbox(work.workId, { afterSeq: claim.claimedInboxSeq, unreadOnly: true, includeNotes: false })
-    const replies = []
+    const replies = queuedReplies(agent.inbox, decision.messages, db, work, claim, live.turn)
+    // 直接回传和协作投递可以同时到达。只有首批由本轮持有时，才逐条读取它之后的结果。
+    const rows = ownsTurn ? db.listInbox(work.workId, { afterSeq: claim.claimedInboxSeq, unreadOnly: true, includeNotes: false }) : []
     for (const row of rows) {
       if (!isDelegationResult(db, work, row)) break
       if (decision.messages.some(m => m.source?.coordWorkId === work.workId && m.source.coordExactSeq === row.seq)) continue
@@ -3011,7 +3037,7 @@ export function install(rt) {
         return 'stopped'
       }
       const joinResult = work.kind === 'foreground' && !fallbackYieldedSessions.has(sessionId)
-        && canJoinTurn(rt, latestBeforeSend, agent) && unreadMessages.every(row => isDelegationResult(coordDb, latestBeforeSend, row))
+        && canJoinTurn(rt, coordDb, latestBeforeSend, agent) && unreadMessages.every(row => isDelegationResult(coordDb, latestBeforeSend, row))
       const useSteer = (msgPayload.steer === true || joinResult) && cliCap?.supportsSteer !== false
       sendAttempted = true
       if (useSteer && typeof agent.steer === 'function') {
@@ -3270,11 +3296,34 @@ export function install(rt) {
     })
   }
 
-  // 用户插话可能跳过 turn/end。用户或目标发起的轮次写入回执后即可归还前台投递。
+  // session/event 回调仍在追加日志，等本次写入返回后再改队列，避免嵌套追加。
+  function retireQueuedReply(db, { sessionId, messageId, source, turn }) {
+    if (!messageId || !source.idempotencyKey || rt.live?.get(sessionId)?.turn !== turn) return
+    const agent = serviceOf(ctx, 'agents')?.get?.(sessionId)
+    const matches = item => item.id === messageId && item.source?.idempotencyKey === source.idempotencyKey
+      && item.source.coordDeliveryKey === source.coordDeliveryKey && item.source.coordClaimToken === source.coordClaimToken
+      && item.source.replyTo === source.replyTo && item.source.senderSessionId === source.senderSessionId
+      && isForegroundReply(item.source, rt.chatOwners?.get(sessionId))
+    if (!agent?.inbox?.nextTurn?.some(matches)) return
+    const lease = rt.teamWriteLease?.()
+    queueMicrotask(async () => {
+      try {
+        if (!hasDispatchLease(db, lease) || !agent.inbox.nextTurn.some(matches)) return
+        if (agent.inbox.remove(messageId)) await ensureSessionInboxFlushed(ctx, agent.session, { markDirty: true })
+      } catch (error) {
+        if (!disposed) rt.warn?.('ds-bot: 清理已写入的委派回执失败 %s: %s', sessionId, error?.message ?? error)
+      }
+    })
+  }
+
+  // 用户插话可能跳过 turn/end。前台轮次写入回执后即可归还投递。
   function consumeJoinedReply(db, { sessionId, source, turn }) {
     const live = rt.live?.get(sessionId)
     if (!Number.isInteger(turn) || live?.turn !== turn) return false
-    if (live.info === undefined ? !live.userInput : live.info.role !== 'private-goal') return false
+    const opener = live.info
+    // 直接回传开启的轮次不持有协作投递。协作回执自己开启的轮次仍需保留投递直到轮末。
+    const direct = opener?.coordWorkId === undefined && isForegroundReply(opener, rt.chatOwners?.get(sessionId))
+    if (opener === undefined ? !live.userInput : !direct && !['private-goal', 'handoff', 'continue', 'resume'].includes(opener.role)) return false
     const claim = activeClaims.get(sessionId)
     if (!claim?.joinedReply || !matchesActiveRetryDelivery(source, claim) || source.idempotencyKey !== claim.deliveryKey
       || source.coordThroughSeq !== claim.claimedInboxSeq || stoppingWorkIds.has(claim.workId)) return false
@@ -3305,6 +3354,7 @@ export function install(rt) {
 
     if (event.type === 'turn/user-message') {
       const src = event.source
+      if (isForegroundReply(src, rt.chatOwners?.get(sessionId))) retireQueuedReply(coordDb, event)
       recordTurnDeliveryEvidence(sessionId, event.turn, src)
       const directClaim = adoptDirectContinuation(sessionId, src)
       if (directClaim !== undefined && Number.isInteger(event.turn)) {

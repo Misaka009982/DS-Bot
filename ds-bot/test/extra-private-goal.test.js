@@ -37,7 +37,11 @@ function setup(t, saved) {
   const rt = {
     ctx, state: { bots: { b: bot, other }, extras: { defaults: {} }, questions: {}, views: {}, works: {}, switching: {} },
     live: new Map(), groupOwners: new Map([['group', { botId: 'b' }]]), taskOwners: new Map([['task', { botId: 'b' }]]),
-    load: async () => {}, save: async () => { if (failSave) throw new Error('磁盘写入失败') }, readOnly: () => readonly,
+    load: async () => {}, readOnly: () => readonly,
+    save: async ({ commit } = {}) => {
+      if (failSave) throw new Error('磁盘写入失败')
+      commit?.()
+    },
     botOf: id => rt.state.bots[id], selfOf: id => owners.get(id), chatOf: id => rt.state.bots[id]?.sessionId,
     resolveAgent: async id => { await beforeResolve(id); return agents.get(id) }, ensureCapabilities: async () => {},
     waitsForApproval: () => approval, runningJobs: () => jobs, hasSubagents: () => false,
@@ -96,6 +100,9 @@ test('旧消息方式写入拒绝且不会暂停目标，归档保存与上游 E
   await s.rt.extraSettings('extra-defaults-set', { autoArchive: true })
   assert.equal(s.goal().status, 'active')
   assert.deepEqual(s.rt.state.extras.defaults, { autoArchive: true })
+  await s.rt.extraSettings('extra-defaults-set', { botReplyMode: 'queue' })
+  assert.equal(s.rt.state.extras.defaults.botReplyMode, 'queue')
+  assert.equal(s.goal().status, 'active')
   s.begin(); await s.end('completed', 1)
   assert.equal(s.sent.length, 2)
   assert.ok(s.sent.every(entry => entry.id === 's'))

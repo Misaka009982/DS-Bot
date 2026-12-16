@@ -40,14 +40,19 @@ export function install(rt) {
         const previous = rt.state.extras
         const next = { ...record(previous), defaults: { ...record(previous?.defaults), ...patch } }
         delete next.defaults.messageMode
-        rt.state.extras = next
-        try { await rt.save({ required: true }) } catch (error) {
-          if (rt.state.extras === next) {
-            if (previous === undefined) delete rt.state.extras
-            else rt.state.extras = previous
-          }
-          throw error
-        }
+        // 写盘期间继续按原设置投递，避免保存失败时已提前读走排队的回执。
+        await rt.save({
+          required: true,
+          beforeCommit: checkWrite,
+          stage() {
+            rt.state.extras = next
+            return () => {
+              if (previous === undefined) delete rt.state.extras
+              else rt.state.extras = previous
+            }
+          },
+          commit() { rt.state.extras = next },
+        })
         return rt.extraView()
       }
       if (endpoint !== 'phone-extra-set') throw failure('bot/not-found', 'Unknown extra endpoint')

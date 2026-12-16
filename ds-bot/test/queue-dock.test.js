@@ -51,6 +51,7 @@ function collect(node, found = { rows: [], texts: [] }) {
   if (Array.isArray(node)) { for (const item of node) collect(item, found); return found }
   if (typeof node !== 'object') return found
   if (typeof node.type === 'function') { collect(node.type(node.props), found); return found }
+  if (node.type === 'button') found.buttons?.push(node)
   if (typeof node.props?.className === 'string' && node.props.className.split(' ').includes('bt-queue-row')) found.rows.push(node)
   collect(node.props?.children, found)
   return found
@@ -71,6 +72,46 @@ test('team deliveries in the queue never draw as the user’s own rows (#663)', 
 test('a queue of only Bot mail renders nothing', () => {
   const tree = dock([row('b1', 'bot', '[Reply from Writer]\ndone')])
   assert.equal(tree, null)
+})
+
+test('私聊回执显示来源和任务号，只能打开双方记录，不计入用户队列', () => {
+  const opened = []
+  const chief = { id: 'a', sessionId: 'dm-a', name: 'Chief' }
+  const writer = { id: 'b', sessionId: 'dm-b', name: 'Writer' }
+  const roster = { ready: true, rooms: [], byId: { 'dm-a': chief, a: chief, b: writer } }
+  const receipt = {
+    ...row('r1', 'bot', '[Work #W524 completed by Writer]内部正文'),
+    source: { kind: 'bot', form: 'relay', role: 'reply', senderSessionId: 'b', replyTo: 'task-524', workRef: 'W524', coordWorkId: 'fg:a' },
+  }
+  const render = (nextTurn, nextStep = [], sessionId = 'dm-a') => collect(module.exports.SessionQueueDock({
+    sessionId,
+    useSession: selector => selector({ running: true, pendingSubmissions: [], subagent: null }),
+    useRoster: selector => selector(roster),
+    useSessionQueues: selector => selector({}),
+    useProjection: () => ({ 'next-turn': nextTurn, 'next-step': nextStep }),
+    updateQueue: () => assert.fail('不能对回执执行用户队列操作'),
+    actions: { openExchange: (...ids) => opened.push(ids) },
+  }), { rows: [], texts: [], buttons: [] })
+  const only = render([receipt])
+  assert.equal(only.rows.length, 0)
+  assert.match(only.texts.join(' '), /Writer/)
+  assert.match(only.texts.join(' '), /#W524/)
+  assert.ok(only.texts.includes('Queued'))
+  assert.doesNotMatch(only.texts.join(' '), /内部正文/)
+  assert.equal(only.buttons.length, 1)
+  only.buttons[0].props.onClick()
+  assert.deepEqual(opened, [['a', 'b']])
+  const mixed = render([row('u1', 'user', '私聊输入'), row('u2', 'schedule', '稍后发送')], [receipt])
+  assert.ok(mixed.texts.includes('2 queued messages'))
+  assert.match(mixed.texts.join(' '), /#W524/)
+  const direct = { ...receipt, source: { ...receipt.source, coordWorkId: undefined, work: 'fg:a' } }
+  assert.match(render([direct]).texts.join(' '), /#W524/)
+  assert.equal(render([receipt], [receipt]).buttons.length, 1)
+  assert.deepEqual(render([receipt], [], 'a').texts, [])
+  assert.deepEqual(render([]).texts, [])
+  for (const change of [{ role: 'request' }, { roomId: 'g' }, { work: 'hidden' }, { work: 'fg:c' }, { coordWorkId: 'fg:c' }, { senderSessionId: 'unknown' }]) {
+    assert.deepEqual(render([{ ...receipt, source: { ...receipt.source, ...change } }]).texts, [])
+  }
 })
 
 test('the count names only the user’s queued sends', () => {

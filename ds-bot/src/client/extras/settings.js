@@ -5,13 +5,13 @@ import { extraText } from '../../shared/extras/copy.js'
 
 const text = (key, params) => extraText(key, language(), params)
 
-export function DefaultExtras({ roster, actions, run, Row, Switch }) {
+export function DefaultExtras({ roster, actions, run, Row, Switch, Choice }) {
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const defaults = roster.extras?.defaults
   if (defaults?.schema !== 1 || typeof actions.extraSetDefaults !== 'function') return null
   const save = patch => {
-    if (saving.current) return
+    if (saving.current || roster.readOnly) return
     saving.current = true
     setBusy(true)
     void run(Promise.resolve().then(() => actions.extraSetDefaults(patch))).finally(() => { saving.current = false; setBusy(false) })
@@ -20,6 +20,14 @@ export function DefaultExtras({ roster, actions, run, Row, Switch }) {
   return [
     h(Row, { key: 'archive-default', label: text('Archive inactive sessions by default'), hint: text('Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.') },
       h(Switch, { label: text('Archive inactive sessions by default'), on: defaults.autoArchive === true, disabled, onChange: autoArchive => save({ autoArchive }) })),
+    (defaults.botReplyMode === 'steer' || defaults.botReplyMode === 'queue') && h(Row, {
+      key: 'bot-replies', label: text('Bot replies'),
+      hint: text('In private chats, steer delivers delegation results at the next available step. Queue waits until the current turn ends.'),
+    }, h(Choice, {
+      label: text('Bot replies'), value: defaults.botReplyMode, disabled,
+      options: [['steer', 'Steer'], ['queue', 'Queue']],
+      pick: botReplyMode => save({ botReplyMode }),
+    })),
   ]
 }
 

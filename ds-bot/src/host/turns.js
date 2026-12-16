@@ -2817,6 +2817,7 @@ export function install(rt) {
           type: 'turn/user-message',
           sessionId: id,
           turn: entry.turn,
+          messageId: event.data?.id ?? event.data?.message?.id,
           source,
           time: event.time ?? Date.now(),
         })

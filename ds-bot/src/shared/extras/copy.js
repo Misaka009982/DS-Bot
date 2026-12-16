@@ -20,6 +20,8 @@ const ZH = {
   'Extra settings': '增补设置', 'Follow basic settings': '跟随基础设置',
   'Memory model': '记忆模型', 'Use review/Bot defaults': '使用回顾／Bot 默认设置', 'Using review/Bot defaults': '当前使用回顾／Bot 默认设置',
   'Used for memory reviews, tidying, summaries and learning, including local Bots. Takes priority over the review model. Default thinking follows the selected model.': '用于记忆回顾、定期整理、摘要和经验学习，包含本地 Bot；优先于自动回顾专用模型，思考档位默认使用所选模型的默认值。',
+  'Bot replies': 'Bot 回执',
+  'In private chats, steer delivers delegation results at the next available step. Queue waits until the current turn ends.': '私聊收到委派结果时，选“插话”可在本轮的后续步骤读取，选“排队”则等本轮结束后再读。',
   'Archive inactive sessions by default': '默认归档过期会话', 'On': '开启', 'Off': '关闭',
   'Follow basic settings ({value})': '跟随基础设置（{value}）',
   'Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.': '统一用于选择“跟随基础设置”的 Bot；仍只归档超过 24 小时的已结束旧会话，保留运行保护。',

@@ -742,11 +742,19 @@ test('发送方式完全遵循上游输入，旧团队和 Bot 配置不再覆盖
   assert.equal(sent.at(-1).prompt.mode, undefined)
   const snapshot = (await call('state', {})).value
   assert.deepEqual(snapshot.bots.find(entry => entry.id === chief).extras, { autoArchive: false })
-  assert.deepEqual(snapshot.extras.defaults, { schema: 1, autoArchive: true })
+  assert.deepEqual(snapshot.extras.defaults, { schema: 1, autoArchive: true, botReplyMode: 'steer' })
   assert.equal(bot.extras.messageMode, 'steer', '读取状态不改写持久配置')
   assert.equal(rt.state.extras.defaults.messageMode, 'steer')
   assert.equal((await call('extra-defaults-set', { autoArchive: false })).ok, true)
   assert.deepEqual(rt.state.extras.defaults, { autoArchive: false })
+  assert.equal((await call('extra-bot-set', { id: chief, botReplyMode: 'queue' })).error.code, 'bot/invalid')
+  for (const botReplyMode of ['queue', 'steer']) {
+    assert.equal((await call('extra-defaults-set', { botReplyMode })).ok, true)
+    assert.deepEqual((await call('state', {})).value.extras.defaults, { schema: 1, autoArchive: false, botReplyMode })
+    const mode = botReplyMode === 'queue' ? 'steer' : 'queue'
+    assert.equal((await call('send', { sessionId: chief, text: '独立发送', mode })).ok, true)
+    assert.equal(sent.at(-1).prompt.mode, mode)
+  }
   await call('send', { sessionId: chief, text: '缺省使用上游队列方式' })
   assert.equal(sent.at(-1).prompt.mode, 'queue')
 })

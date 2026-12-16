@@ -11,6 +11,19 @@ test('Bot 只保存归档设置，旧消息方式写入明确拒绝', () => {
   assert.throws(() => cleanBotExtras({ autoArchive: 'yes' }))
 })
 
+test('Bot 回执只接受团队级插话或排队，归档可独立更新', () => {
+  for (const botReplyMode of ['steer', 'queue']) {
+    assert.deepEqual(cleanDefaults({ botReplyMode }), { botReplyMode })
+    assert.deepEqual(cleanDefaults({ botReplyMode, autoArchive: false }), { botReplyMode, autoArchive: false })
+    assert.throws(() => cleanBotExtras({ botReplyMode }), { code: 'bot/invalid' })
+  }
+  for (const botReplyMode of [null, undefined, 'inherit', 'auto', false]) {
+    assert.throws(() => cleanDefaults({ botReplyMode, autoArchive: true }), { code: 'bot/invalid' })
+  }
+  assert.throws(() => cleanDefaults({ botReplyMode: 'queue', autoArchive: null }), { code: 'bot/invalid' })
+  assert.throws(() => cleanDefaults({ botReplyMode: 'steer', messageMode: 'queue' }), { code: 'bot/invalid' })
+})
+
 test('归档默认与消息方式无关，Bot 仍可单独覆盖归档', () => {
   const defaults = { messageMode: 'steer', autoArchive: true }
   assert.equal(autoArchive({}, defaults), true)

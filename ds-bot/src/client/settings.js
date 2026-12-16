@@ -199,7 +199,7 @@ export function GeneralPage({ roster, actions, run, dsh, openAdvanced = 0 }) {
       basicDsh.includes('language') ? dshItem(dsh, 'language') : null,
       h(SetRow, { label: t('Enter sends message') },
         h(Switch, { label: t('Enter sends message'), on: prefs.enterToSend !== false, disabled: readOnly, onChange: enterToSend => run(actions.setPrefs({ enterToSend })) })),
-      h(DefaultExtras, { roster, actions, run, Row: SetRow, Switch }),
+      h(DefaultExtras, { roster, actions, run, Row: SetRow, Switch, Choice }),
       !basicDsh.includes('composer-enter')
         ? h(SetRow, { label: t('Enter while running') },
           h(Choice, {

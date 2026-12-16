@@ -1,25 +1,28 @@
 const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
 const refused = message => ({ code: 'bot/refused', message, details: {} })
 
-export function cleanBotExtras(value) {
+function cleanSettings(value, team) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw invalid('Extra settings must be an object')
   const out = {}
-  for (const key of Object.keys(value)) {
+  for (const [key, setting] of Object.entries(value)) {
     if (key === 'messageMode') throw invalid('增补消息发送方式已移除，请使用上游输入框的排队或插话。')
+    if (team && key === 'botReplyMode') {
+      if (setting !== 'steer' && setting !== 'queue') throw invalid('Bot 回执只能选择插话或排队。')
+      out.botReplyMode = setting
+      continue
+    }
     if (key !== 'autoArchive') throw invalid('Unknown extra setting')
+    if (typeof setting === 'boolean') out.autoArchive = setting
+    else if (!team && (setting === null || setting === 'inherit')) out.autoArchive = null
+    else throw invalid(team ? 'Choose a default archive state' : 'Choose on, off or inherit for auto archive')
   }
-  if (Object.hasOwn(value, 'autoArchive')) {
-    if (value.autoArchive !== null && value.autoArchive !== 'inherit' && typeof value.autoArchive !== 'boolean') throw invalid('Choose on, off or inherit for auto archive')
-    out.autoArchive = typeof value.autoArchive === 'boolean' ? value.autoArchive : null
-  }
+  if (team && Object.keys(out).length === 0) throw invalid('请选择要修改的团队设置。')
   return out
 }
 
-export function cleanDefaults(value) {
-  const out = cleanBotExtras(value)
-  if (typeof out.autoArchive !== 'boolean') throw invalid('Choose a default archive state')
-  return out
-}
+export const cleanBotExtras = value => cleanSettings(value, false)
+export const cleanDefaults = value => cleanSettings(value, true)
+export const botReplyMode = defaults => defaults?.botReplyMode === 'queue' ? 'queue' : 'steer'
 
 export const autoArchive = (settings, defaults) => typeof settings?.autoArchive === 'boolean' ? settings.autoArchive : defaults?.autoArchive === true
 

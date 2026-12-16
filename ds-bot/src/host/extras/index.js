@@ -1,4 +1,4 @@
-import { remotePermissionError } from './settings.js'
+import { botReplyMode, remotePermissionError } from './settings.js'
 import { fullMessagesAllowed, learningApprovalAllowed, remoteExtras } from './access.js'
 import { install as installArchive } from './archive.js'
 import { install as installSettings } from './write-settings.js'
@@ -90,7 +90,7 @@ export function install(rt) {
     return undefined
   }
   rt.extraView = () => ({ schema: 1, baseline: '0.4.5', newSession: true, memoryModel: { schema: 1 }, privateGoal: { schema: 1 }, learningApproval: { schema: 1, allowed: true }, remotePermissions: rt.state.extras?.remotePermissions === true,
-    defaults: { schema: 1, autoArchive: rt.state.extras?.defaults?.autoArchive === true },
+    defaults: { schema: 1, autoArchive: rt.state.extras?.defaults?.autoArchive === true, botReplyMode: botReplyMode(rt.state.extras?.defaults) },
     fullMessages: true, ...(rt.extraAttachmentsView() ? { attachments: rt.extraAttachmentsView() } : {}), toolChanges: { schema: 1, read: true }, archive: rt.extraArchiveStatus?.() ?? null, ...delegationView(true), ...resourceView(true) })
   rt.isExtraRead = endpoint => READS.has(endpoint)
   rt.isExtraEndpoint = endpoint => EXTRA_ENDPOINTS.has(endpoint)

@@ -1,9 +1,11 @@
 import { createElement as h, Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { isForegroundReply } from '../shared/extras/delegation-replies.js'
 import { maskSecrets } from '../shared/secret-mask.js'
 import { isImeComposing } from './enter-key.js'
 import { t } from './i18n.js'
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, PaperclipIcon, PencilIcon, QueueIcon, TrashIcon } from './icons.js'
 import { useEscape } from './overlay-hooks.js'
+import { currentPart } from './text.js'
 
 // The queue dock above the composer, drawn by DS Bot in place of the shell's own
 // (same slot, same id 'queue'). The session inbox also queues the team's mail —
@@ -11,8 +13,7 @@ import { useEscape } from './overlay-hooks.js'
 // kind 'bot' — but they are the Bot's incoming messages, not drafts of the user.
 // The shell's dock draws every queued row as the user's own: a relay looked
 // typed, and one tap on its edit, delete or steer controls rewrote or dropped a
-// team's exchange (#663). Here only rows the user authored are listed; a Bot's
-// deliveries still reach it, they just never sit in this dock.
+// team's exchange (#663). 只有用户输入提供队列操作，私聊回执单独显示只读入口。
 
 // Kinds carrying the user's own queued sends: composer submissions, scheduled
 // sends and an answer filed through a question card.
@@ -115,6 +116,7 @@ function RowButton({ label, title, disabled, onClick, children }) {
 export function QueueDockPresenter({
   queue,
   pendingQueue = EMPTY_QUEUE,
+  replies = EMPTY_QUEUE,
   running = false,
   queueMutable = true,
   updateQueue,
@@ -134,7 +136,7 @@ export function QueueDockPresenter({
     if (rowCount === 0 && !collapsed) setCollapsed(true)
     if (editing !== null && (!queueMutable || !queue.some(row => row.id === editing.id))) setEditing(null)
   }, [collapsed, editing, queue, queueMutable, rowCount])
-  if (rowCount === 0) return null
+  if (rowCount === 0 && replies.length === 0) return null
   const interactionActive = queueMutable && (editing !== null || busy !== null)
   const expanded = !collapsed || interactionActive
   const listVisible = rowCount === 1 || expanded
@@ -171,6 +173,12 @@ export function QueueDockPresenter({
   }
   return h('div', { className, 'data-queue-dock': '' },
     h('div', { className: 'bt-queue-panel' },
+      replies.length > 0 && h('ul', { className: 'bt-queue-list' }, replies.map(({ self, sender, replyTo, ref }) =>
+        h('li', { key: replyTo },
+          h('button', { type: 'button', className: 'bt-queue-head', title: t('Bot exchange'), onClick: () => actions.openExchange(self, sender.id) },
+            h('span', { className: 'bt-queue-count' }, t('Reply from'), ' ', sender.name),
+            ref && h('span', { className: 'bt-tag' }, `#${ref}`),
+            h('span', { className: 'bt-queue-status' }, t('Queued')))))),
       rowCount > 1 && h('button', { type: 'button', className: 'bt-queue-head', 'aria-controls': listId, 'aria-expanded': expanded, disabled: interactionActive, onClick: () => setCollapsed(value => !value) },
         h('span', { className: 'bt-queue-lead', 'aria-hidden': true }, h(QueueIcon)),
         h('span', { className: 'bt-queue-count' }, t('{n} queued messages', { n: rowCount })),
@@ -218,11 +226,28 @@ export function QueueDockPresenter({
             h(RowButton, { label: t('Steer queued message'), title: t('Sending…'), disabled: true }, h(ArrowUpIcon))))))))
 }
 
+// 只使用当前私聊和名册中的身份。隐藏任务、群聊或历史段不能借回执打开其他会话。
+function queuedReplies(inbox, sessionId, byId) {
+  const owner = byId?.[sessionId]
+  if (!owner || currentPart(owner) !== sessionId) return EMPTY_QUEUE
+  const replies = new Map()
+  for (const { source } of [...(inbox?.['next-step'] ?? []), ...(inbox?.['next-turn'] ?? [])]) {
+    if (!isForegroundReply(source, owner.id)) continue
+    const sender = byId[source.senderSessionId]
+    if (sender?.id !== source.senderSessionId) continue
+    const ref = /^W\d+$/.test(source.workRef) ? source.workRef : undefined
+    replies.set(source.replyTo, { self: owner.id, sender, replyTo: source.replyTo, ref })
+  }
+  return [...replies.values()]
+}
+
 // One item renders directly; several default to a collapsible count header; an
 // empty queue renders nothing. Rows still in flight show a sending state with
 // disabled actions until their queue rows arrive.
-export function QueueDock({ useSession, useProjection, updateQueue, loadImage, renderFactorySlot, actions }) {
+export function QueueDock({ sessionId, useRoster, useSession, useProjection, updateQueue, loadImage, renderFactorySlot, actions }) {
   const inbox = useProjection?.('inbox')
+  const byId = useRoster?.(roster => roster.byId)
+  const replies = useMemo(() => queuedReplies(inbox, sessionId, byId), [inbox, sessionId, byId])
   const pendingSubmissions = useSession?.((s) => s.pendingSubmissions) ?? EMPTY_QUEUE
   const queue = useMemo(() => {
     const rows = (inbox?.['next-turn'] ?? EMPTY_QUEUE).filter(row => OWN_QUEUE_KINDS.has(row.source?.kind))
@@ -235,10 +260,11 @@ export function QueueDock({ useSession, useProjection, updateQueue, loadImage, r
   }, [pendingSubmissions, queue])
   const running = useSession?.((s) => s.running) === true
   const queueMutable = useSession?.((s) => s.subagent === null || s.subagent === undefined || s.subagent.address?.mode === 'continuable') ?? true
-  if (queue.length + pendingQueue.length === 0) return null
+  if (queue.length + pendingQueue.length + replies.length === 0) return null
   return h(QueueDockPresenter, {
     queue,
     pendingQueue,
+    replies,
     running,
     queueMutable,
     updateQueue,

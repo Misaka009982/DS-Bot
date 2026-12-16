@@ -75,15 +75,15 @@ test('学习审批开关紧邻完整消息，独立保存且连续点击只提�
   assert.equal(nodes(readOnly.render(), 'switch')[0].props.disabled, true)
 })
 
-test('通用基础仅保留默认归档入口，旧服务器隐藏且保存期间拒绝重复操作', async () => {
+test('通用基础保留默认归档，旧服务器隐藏回执设置且保存期间拒绝重复操作', async () => {
   const source = readFileSync(new URL('../src/client/settings.js', import.meta.url), 'utf8')
   const start = source.indexOf("key: 'basics'")
   const end = source.indexOf('h(LocationsSection', start)
   assert.ok(start >= 0 && end > start)
-  assert.ok(source.slice(start, end).includes('h(DefaultExtras, { roster, actions, run, Row: SetRow, Switch })'))
+  assert.ok(source.slice(start, end).includes('h(DefaultExtras, { roster, actions, run, Row: SetRow, Switch, Choice })'))
   assert.equal(component('DefaultExtras', { supported: false }).render(), null)
   const ui = component('DefaultExtras')
-  assert.equal(nodes(ui.render(), 'select').length, 0, '旧默认消息方式也不显示')
+  assert.equal(nodes(ui.render(), 'choice').length, 0, '旧服务器只有 messageMode 时隐藏回执设置')
   const toggle = nodes(ui.render(), 'switch')[0]
   assert.equal(toggle.props.on, true)
   toggle.props.onChange(false)
@@ -91,6 +91,28 @@ test('通用基础仅保留默认归档入口，旧服务器隐藏且保存期�
   assert.equal(nodes(ui.render(), 'switch')[0].props.disabled, true)
   await Promise.all(ui.runs)
   assert.deepEqual(plain(ui.requests), [['defaults', { autoArchive: false }]])
+})
+
+test('通用里的 Bot 回执单独保存，等待服务器确认并遵守只读状态', async () => {
+  const ui = component('DefaultExtras')
+  const choice = () => nodes(ui.render(), 'choice')[0].props
+  ui.roster.extras.defaults.botReplyMode = 'steer'
+  assert.equal(choice().value, 'steer')
+  assert.deepEqual(plain(choice().options), [['steer', 'Steer'], ['queue', 'Queue']])
+  const { pick } = choice()
+  pick('queue')
+  pick('queue')
+  assert.equal(choice().disabled, true)
+  await Promise.all(ui.runs)
+  assert.deepEqual(plain(ui.requests), [['defaults', { botReplyMode: 'queue' }]])
+  assert.equal(choice().value, 'steer')
+  ui.roster.extras.defaults.botReplyMode = 'queue'
+  assert.equal(choice().value, 'queue')
+  assert.equal(nodes(ui.render(), 'switch')[0].props.on, true)
+  ui.roster.readOnly = '只读宿主'
+  assert.equal(choice().disabled, true)
+  choice().pick('steer')
+  assert.equal(ui.runs.length, 1)
 })
 
 test('Bot 不再显示消息方式，归档仍可跟随默认或单独覆盖', async () => {

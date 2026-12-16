@@ -1,8 +1,12 @@
+import { isForegroundReply } from '../../shared/extras/delegation-replies.js'
 import { HANDOFF_ACK, isSilentTurnText, SOURCE_KIND } from '../constants.js'
+import { TERMINAL_WORK_STATUSES } from '../coordination-db.js'
 import { isContextOnlySource } from '../context-messages.js'
 import { absoluteLinks } from '../links.js'
 import { stripReasoning } from '../text.js'
+import { sameConversation } from '../threads.js'
 import { writesToolCall } from '../turns.js'
+import { botReplyMode } from './settings.js'
 
 // 同一个私聊可能同时承载用户对话与另一项委派，不能仅凭会话编号认领结果。
 export const isPrivateDelegation = work => work?.kind === 'task' && work.originKind === 'bot'
@@ -15,7 +19,10 @@ export function privateChatReady(rt, work, sessionId) {
   const live = rt.live?.get(sessionId)
   if (live?.retrying || live?.cut || live?.carry || live?.switched) return false
   const bot = rt.botOf?.(work.botId)
-  return !!bot && !(bot.blocked && !bot.blocked.roomId) && !bot.failures?.[sessionId]
+  const failure = bot?.failures?.[sessionId]
+  // 普通失败保留到后续轮次成功结束。只有运行中的前台可以越过已确定属于前一轮的记录。
+  if (failure && !(work.kind === 'foreground' && Number.isSafeInteger(failure.turn) && failure.turn > 0 && live?.turn > failure.turn)) return false
+  return !!bot && !(bot.blocked && !bot.blocked.roomId)
     && !rt.isSwitchingPart?.(sessionId) && !rt.state?.switching?.[sessionId] && !rt.isHandingOff?.(sessionId)
     && !rt.hasPendingHandback?.(sessionId) && rt.effortReplayTurn?.(sessionId) === undefined
     && !rt.waitsForApproval?.(sessionId) && !rt.hasPendingApproval?.(sessionId)
@@ -37,24 +44,38 @@ export function isDelegationResult(db, work, row) {
     && child.status === call.status
 }
 
-export function canJoinTurn(rt, work, agent) {
+export function canJoinTurn(rt, db, work, agent) {
+  if (botReplyMode(rt.state.extras?.defaults) === 'queue') return false
   const id = agent?.id ?? agent?.session?.id
   const live = rt.live?.get(id)
   if (agent?.status !== 'running' || !Number.isInteger(live?.turn) || live.turn < 0
-    || work.status !== 'running' || work.executionKind !== 'dsh' || !privateChatReady(rt, work, id)) return false
+    || work.executionKind !== 'dsh' || !privateChatReady(rt, work, id)) return false
   const capability = rt.localAgentCapability?.(work.botId)
   if (capability?.isLocalAgent || capability?.supportsSteer === false) return false
   if (work.kind === 'foreground') {
-    if (live.info === undefined) return live.userInput === true
-    if (live.info.role === 'reply') return live.info.coordWorkId === work.workId
+    // 旧版直接回传不占前台投递，所属工作可以已经空闲或仍在等其他子任务。
+    if (!['running', 'idle', 'waiting', 'queued'].includes(work.status)) return false
+    const info = live.info
+    if (info === undefined) return live.userInput === true
+    if (info.role === 'reply' && info.coordWorkId === undefined) {
+      return isForegroundReply(info, work.botId) && matchesDirectReply(rt, db, work, info)
+    }
+    if (info.kind !== SOURCE_KIND || info.roomId || info.senderRoomId || info.work || info.workId || info.taskId
+      || (info.coordWorkId !== undefined && info.coordWorkId !== work.workId)) return false
+    if (info.role === 'reply') return info.coordWorkId === work.workId
+    if (info.role === 'handoff') {
+      return info.handoff === true && info.resume === true && !!info.handoffFrom && info.handoffFrom !== id
+        && sameConversation(rt.state, work.botId, info.handoffFrom, id)
+    }
+    if (info.role === 'continue' || (info.role === 'resume' && info.resumed === true)) return true
     // 暂停后再恢复会更换 runId。旧续跑消息不能把新回执带入旧目标。
-    if (live.info.kind !== SOURCE_KIND || live.info.role !== 'private-goal') return false
+    if (info.role !== 'private-goal') return false
     const bot = rt.botOf(work.botId)
     const goal = bot.extras?.goal
     return !!goal?.id && !!goal.runId && !!goal.activation && rt.extraGoalView?.(bot)?.status === 'active'
-      && live.info.goalId === goal.id && live.info.runId === goal.runId && live.info.activation === goal.activation
+      && info.goalId === goal.id && info.runId === goal.runId && info.activation === goal.activation
   }
-  return isPrivateDelegation(work) && live.info?.coordWorkId === work.workId && !live.userInput
+  return work.status === 'running' && isPrivateDelegation(work) && live.info?.coordWorkId === work.workId && !live.userInput
 }
 
 function matchesOriginalDelivery(work, source) {
@@ -62,6 +83,27 @@ function matchesOriginalDelivery(work, source) {
     && source.coordWorkId === work.workId && source.coordClaimToken === work.claimToken
     && source.coordDeliveryKey === work.activeDeliveryKey && source.idempotencyKey === work.activeDeliveryKey
     && source.coordThroughSeq === work.claimedInboxSeq && source.coordRevision === work.claimedRevision
+}
+
+// 只核对原投递覆盖的未读批次。后到的消息仍由调度器独立确认。
+export function matchesQueuedBatch(db, work, source) {
+  if (!matchesOriginalDelivery(work, source) || work.revision !== work.claimedRevision
+    || work.lastConsumedSeq >= work.claimedInboxSeq || source.coordExactSeq !== undefined) return false
+  const rows = db.listInbox(work.workId, { unreadOnly: true, includeNotes: false, limit: null })
+    .filter(row => row.seq <= work.claimedInboxSeq)
+  const last = rows.at(-1)
+  return last?.payload?.replyTo === source.replyTo && last.senderBotId === source.senderSessionId
+    && rows.every(row => isDelegationResult(db, work, row))
+}
+
+export function matchesDirectReply(rt, db, work, source) {
+  if (source.coordClaimToken || source.coordDeliveryKey || source.coordThroughSeq !== undefined || source.coordExactSeq !== undefined
+    || !source.exchangeId || source.exchangeId !== source.idempotencyKey) return false
+  const child = db.getWork(source.replyTo)
+  if (!isPrivateDelegation(child) || child.parentWorkId !== work.workId || child.botId !== source.senderSessionId
+    || !TERMINAL_WORK_STATUSES.has(child.status)) return false
+  const record = rt.deliveredReplyOf?.(child.botId, work.botId, child.workId)
+  return record?.id === source.exchangeId && !record.roomId && record.workRef === source.workRef
 }
 
 // 漏掉 turn/end 时，插件里可能还留着一次已结束的投递。只把宿主明确关闭的同一轮交给巡检核实。

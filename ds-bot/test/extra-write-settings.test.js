@@ -2,9 +2,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { install } from '../src/host/extras/write-settings.js'
 
+async function save({ stage, beforeCommit, commit } = {}) {
+  const undo = stage?.()
+  undo?.()
+  beforeCommit?.()
+  commit?.()
+}
+
 function runtime() {
   const bot = { id: 'bot' }
-  const rt = { state: {}, load: async () => {}, save: async () => {}, readOnly: () => undefined, botOf: id => id === 'bot' ? bot : undefined,
+  const rt = { state: {}, load: async () => {}, save, readOnly: () => undefined, botOf: id => id === 'bot' ? bot : undefined,
     extraPairedDevices: () => [{ deviceId: 'device', identityKey: 'key', pairedAt: 10 }], extraView: () => rt.state.extras }
   install(rt)
   return { rt, bot }
@@ -35,6 +42,8 @@ test('团队默认只合并合法字段，保存失败回退且不改 Bot 独立
   assert.deepEqual(rt.state.extras.defaults, { messageMode: 'steer' })
   await rt.extraSettings('extra-defaults-set', { autoArchive: true })
   assert.deepEqual(rt.state.extras.defaults, { autoArchive: true })
+  await rt.extraSettings('extra-defaults-set', { botReplyMode: 'queue' })
+  assert.deepEqual(rt.state.extras.defaults, { autoArchive: true, botReplyMode: 'queue' })
   assert.equal(rt.state.extras.deviceAccess, access)
   assert.deepEqual(bot.extras, { messageMode: 'queue', autoArchive: false })
   const previous = rt.state.extras
@@ -43,7 +52,18 @@ test('团队默认只合并合法字段，保存失败回退且不改 Bot 独立
   rt.save = async () => { throw new Error('disk unavailable') }
   await assert.rejects(rt.extraSettings('extra-defaults-set', { autoArchive: false }))
   assert.equal(rt.state.extras, previous)
-  rt.save = async () => {}
+  rt.save = async ({ stage }) => {
+    const undo = stage()
+    assert.equal(rt.state.extras.defaults.botReplyMode, 'steer')
+    undo()
+    assert.equal(rt.state.extras, previous, '写盘期间回执仍按已保存的方式投递')
+    throw new Error('disk unavailable')
+  }
+  await assert.rejects(rt.extraSettings('extra-defaults-set', { botReplyMode: 'steer' }), /disk unavailable/)
+  assert.deepEqual(rt.state.extras.defaults, { autoArchive: true, botReplyMode: 'queue' })
+  rt.save = save
+  await rt.extraSettings('extra-defaults-set', { autoArchive: false })
+  assert.deepEqual(rt.state.extras.defaults, { autoArchive: false, botReplyMode: 'queue' })
   await assert.rejects(rt.extraSettings('extra-bot-set', { id: 'bot', messageMode: 'steer', autoArchive: true }), { code: 'bot/invalid' })
   assert.deepEqual(bot.extras, { messageMode: 'queue', autoArchive: false })
   await rt.extraSettings('extra-bot-set', { id: 'bot', autoArchive: 'inherit' })
