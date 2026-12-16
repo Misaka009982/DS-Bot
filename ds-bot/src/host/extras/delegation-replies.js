@@ -53,7 +53,7 @@ export function isDelegationResult(db, work, row) {
 }
 
 export function canJoinTurn(rt, db, work, agent) {
-  if (botReplyMode(rt.state.extras?.defaults) === 'queue') return false
+  if (botReplyMode(rt.state?.extras?.defaults) === 'queue') return false
   const id = agent?.id ?? agent?.session?.id
   const live = rt.live?.get(id)
   if (agent?.status !== 'running' || !Number.isInteger(live?.turn) || live.turn < 0
