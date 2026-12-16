@@ -1,5 +1,5 @@
 import { isForegroundReply } from '../../shared/extras/delegation-replies.js'
-import { HANDOFF_ACK, isSilentTurnText, SOURCE_KIND } from '../constants.js'
+import { HANDOFF_ACK, isSilentTurnText, REPLY_KIND, SOURCE_KIND } from '../constants.js'
 import { TERMINAL_WORK_STATUSES } from '../coordination-db.js'
 import { isContextOnlySource } from '../context-messages.js'
 import { absoluteLinks } from '../links.js'
@@ -12,7 +12,7 @@ import { botReplyMode } from './settings.js'
 export const isPrivateDelegation = work => work?.kind === 'task' && work.originKind === 'bot'
   && !!work.parentWorkId && !work.roomId && !work.apiRunId && !work.meta?.fromRoom
 
-export function privateChatReady(rt, work, sessionId) {
+export function privateChatReady(rt, work, sessionId, { cardsChecked = false } = {}) {
   if (!sessionId || work.sessionId !== sessionId || work.roomId || work.apiRunId
     || rt.chatOwners?.get(sessionId) !== work.botId || rt.chatOf?.(work.botId) !== sessionId
     || rt.groupOwners?.has(sessionId) || rt.taskOwners?.has(sessionId)) return false
@@ -26,22 +26,30 @@ export function privateChatReady(rt, work, sessionId) {
     && !rt.isSwitchingPart?.(sessionId) && !rt.state?.switching?.[sessionId] && !rt.isHandingOff?.(sessionId)
     && !rt.hasPendingHandback?.(sessionId) && rt.effortReplayTurn?.(sessionId) === undefined
     && !rt.waitsForApproval?.(sessionId) && !rt.hasPendingApproval?.(sessionId)
-    && !rt.state?.questions?.[sessionId] && !rt.state?.views?.[sessionId]
+    && (cardsChecked || (!rt.state?.questions?.[sessionId] && !rt.state?.views?.[sessionId]))
     && !rt.isAdoptingLiveWork?.() && rt.startupDispatchHoldReason?.(work) === undefined
 }
 
 export function isDelegationResult(db, work, row) {
   const payload = row.payload
-  if (row.kind !== 'result' || row.archived || !row.callId || !payload?.replyTo
+  if (row.kind !== 'result' || row.workId !== work.workId || row.archived || !row.callId || !payload?.replyTo
     || payload.role !== 'reply' || payload.roomId || payload.workMeta?.roomId || payload.visibleScope === 'room'
-    || payload.returnAddress !== work.logicalAddress || (payload.sessionId && payload.sessionId !== work.sessionId)) return false
+    || (payload.sessionId && payload.sessionId !== work.sessionId)) return false
   const call = db.getCall(row.callId)
-  if (call?.parentWorkId !== work.workId || call.callerBotId !== work.botId || call.roomId
+  if (call?.parentWorkId !== work.workId || call.callerBotId !== work.botId || call.roomId || call.visibleScope === 'room'
     || call.childWorkId !== payload.replyTo || call.calleeBotId !== row.senderBotId
-    || call.returnAddress !== work.logicalAddress || call.status !== payload.outcome || call.deliveryStatus !== 'delivered') return false
+    || call.returnAddress !== work.logicalAddress) return false
   const child = db.getWork(call.childWorkId)
-  return isPrivateDelegation(child) && child.parentWorkId === work.workId && child.botId === row.senderBotId
-    && child.status === call.status
+  if (!isPrivateDelegation(child) || child.parentWorkId !== work.workId || child.botId !== row.senderBotId) return false
+  // 中断通知和完成回执共用收件箱。前者只告知上级任务待核实，委派关系仍然开放。
+  if (payload.interrupted || payload.held) {
+    return payload.interrupted === true && payload.held === true && payload.outcome === undefined
+      && payload.returnAddress === undefined && row.dedupKey === `call:${call.callId}:interrupted`
+      && row.senderAddress === child.logicalAddress && child.status === 'needs_verification'
+      && call.status === 'open' && call.deliveryStatus === 'pending'
+  }
+  return payload.returnAddress === work.logicalAddress && call.status === payload.outcome
+    && call.deliveryStatus === 'delivered' && child.status === call.status
 }
 
 export function canJoinTurn(rt, db, work, agent) {
@@ -166,9 +174,24 @@ function onlyPrivateChatsSince(events, end, activeTurn) {
   return !open && (activeTurn == null || activeTurn === turn)
 }
 
-// D2 只说明投递所在轮次已结束。还要从原始事件确认该轮独属于这次委派。
-export function completedDelegationTurn(work, status, events, inspect, folder) {
-  if (!Array.isArray(events) || !Number.isInteger(status.turn) || status.truncated || status.yielded
+// 问题卡答复由上游直接投递，不消费协作收件箱，需核对本次续接记录。
+function matchesDelegationInput(work, source) {
+  if (source?.joined?.length || source?.handoff || source?.senderRoomId || (source?.work && source.work !== work.workId)) return false
+  if (source?.kind !== REPLY_KIND) {
+    return matchesOriginalDelivery(work, source) && ['request', 'answer', 'reply'].includes(source.role)
+  }
+  const binding = work.meta?.activeDirectContinuation
+  return source.coordDirectContinuation === true && !!source.coordContinuationToken && !source.retried
+    && binding?.continuationToken === source.coordContinuationToken && binding.sessionId === work.sessionId
+    && binding.claimToken === work.claimToken && binding.idempotencyKey === work.activeDeliveryKey
+    && source.coordWorkId === work.workId && source.coordClaimToken === work.claimToken
+    && source.coordDeliveryKey === work.activeDeliveryKey && source.idempotencyKey === work.activeDeliveryKey
+}
+
+// D2 摘要不能证明回答属于委派。只返回核实过的正文，结算和回传由上游统一处理。
+export function completedDelegationText(work, status, events, inspect, folder) {
+  if (!Array.isArray(events) || !work.claimToken || status.consumed !== true || !Number.isInteger(status.turn)
+    || status.truncated || status.yielded || (status.idempotencyKey != null && status.idempotencyKey !== work.activeDeliveryKey)
     || (status.turnEndKind && status.turnEndKind !== 'completed') || status.interruptedTools?.length) return undefined
   const start = events.findLastIndex(event => event.type === 'turn/start' && event.data?.turn === status.turn)
   if (start < 0 || !Number.isInteger(events[start].seq)) return undefined
@@ -182,10 +205,13 @@ export function completedDelegationTurn(work, status, events, inspect, folder) {
       const source = event.data?.source
       if (source?.kind === 'user') return undefined
       if (isContextOnlySource(source)) continue
-      if (info || !matchesOriginalDelivery(work, source) || !['request', 'answer', 'reply'].includes(source.role)) return undefined
+      if (info || !matchesDelegationInput(work, source)) return undefined
       info = source
     }
-    if (event.type === 'tool/call' || event.type === 'tool/result') finalText = undefined
+    if (event.type === 'tool/call' || event.type === 'tool/result') {
+      if (!info) return undefined
+      finalText = undefined
+    }
     if (event.type === 'assistant/message') {
       if (!info) return undefined
       const blocks = event.data?.message?.content
@@ -200,11 +226,11 @@ export function completedDelegationTurn(work, status, events, inspect, folder) {
       || (status.turnStartSeq != null && status.turnStartSeq !== events[start].seq)
       || (status.turnEndSeq != null && status.turnEndSeq !== event.seq)
       || !onlyPrivateChatsSince(events, i, work.activeTurn)) return undefined
-    // 只有进度文字、换段确认或待重试的文本工具调用，都不能用作最终答案。
-    if (!finalText || finalText === HANDOFF_ACK || isSilentTurnText(stripReasoning(finalText)) || writesToolCall(finalText)) return undefined
     const original = inspect(events.slice(start, i + 1), { idempotencyKey: work.activeDeliveryKey })
     if (original.status !== 'completed' || !original.consumed || original.interruptedTools?.length) return undefined
-    return { type: 'turn/ended', sessionId: work.sessionId, turn: status.turn, reasonKind: 'completed',
-      info, text: texts.join('\n\n'), toolCount: original.toolCalls, hadUserMessage: true }
+    // 只有工具且全部结束时，交给上游选择暂存答复或无正文提示。进度文字不能作为最终答复。
+    if (!finalText && !original.assistantText && original.toolCalls > 0) return ''
+    if (!finalText || finalText === HANDOFF_ACK || isSilentTurnText(stripReasoning(finalText)) || writesToolCall(finalText)) return undefined
+    return texts.join('\n\n')
   }
 }

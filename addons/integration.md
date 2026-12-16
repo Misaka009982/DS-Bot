@@ -2,8 +2,8 @@
 
 ## 固定基线
 
-- 正式版本：`0.4.12`（`Fei-Craft/DS-Bot`）。
-- 完整提交：`f45bf59c9820616ed0d774d96eb2dc28f51a9288`。
+- 正式版本：`0.4.13`（`Fei-Craft/DS-Bot`）。
+- 完整提交：`9f5c1ee38f2e6da145afeed8e3559384089d22b6`。
 - 增补版本／发布 tag／包版本：统一由 `manifest.json` 记录，禁止猜测最新版。
 - 依赖锁文件沿用选定的上游正式提交，不修改 DSH 安装文件或用户的 `.dsh` 数据。
 
@@ -11,7 +11,7 @@
 
 相似功能优先使用上游实现；与用户已确认需求不一致时，只保留必要的增补差异，不用旧补丁覆盖上游新机制。
 
-| 功能 | v0.4.12 的处理 |
+| 功能 | v0.4.13 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
 | Bot 协作、群目标、隐藏工作 | `dsh-adapter.js` 增补私聊委派回执的当轮读取和空闲恢复。沿用上游协作数据库、启动恢复、群聊调度和用户插话机制，不接入旧 `extraKeepForeground` 例外 |
@@ -22,7 +22,7 @@
 | 工作区、终端及委派 | 上游桌面实现及本机端点边界保持原样；额外目录新增按 Session 的原生写授权，远程资源仍使用真实父子归属、受限根和逐设备读写授权 |
 | 群聊 API 与私密信息 | 采用 v0.4.7 的编排轮次／跨段结算与匿名密钥投影，移除旧 `api/runs.js` 补丁；增补日志、工具详情、修改和嵌套委派同步套用所属群的投影，不暴露 `vault_shell` 参数 |
 | 记忆模型及开关 | 采用上游自动回顾的开关、取消和冷读取；增补 `memoryModel` 统一覆盖回顾／整理／摘要／学习及本地 CLI 辅助请求，优先于上游 `memoryReviewModel`，省略默认思考档位，失败不回退。清除统一配置后恢复上游路线 |
-| 会话内存 | 支持新版 Registry 等宿主能力时由上游 `sessionPool` 持有会话，沿用上游空闲卸载阈值（v0.4.12 默认 5 分钟）、冷读取、租约、保活和按需恢复。旧版仍交由宿主 `sessionController` 创建／恢复／分叉。DSH 客户端按窗口对团队会话的状态预取限流 |
+| 会话内存 | 支持新版 Registry 等宿主能力时由上游 `sessionPool` 持有会话，沿用上游空闲卸载阈值（v0.4.13 默认 5 分钟）、冷读取、租约、保活和按需恢复。旧版仍交由宿主 `sessionController` 创建／恢复／分叉。DSH 客户端按窗口对团队会话的状态预取限流 |
 | 学习提案 | 复用上游提案内容、结算与批准／拒绝入口；保留用户要求的独立设备开关，并在执行前重新校验授权 |
 
 ## 独立模块
@@ -36,7 +36,7 @@
 | `ds-bot/src/host/extras/new-session.js` | 旧客户端与主 Bot 的上游换段适配，保留空闲保护、目标暂停和提交前授权校验；不再创建 Session 或维护分段链，客户端重复组件已删除 |
 | `ds-bot/src/host/extras/session-tools.js` | 仅主 Bot 使用的模型暂停与回执绑定的新建会话；执行时重验权，默认保留排队输入，拒绝未完成的旧私聊交接 |
 | `ds-bot/src/host/extras/private-goal.js`、`ds-bot/src/client/extras/private-goal.js` | 用户显式启动的私聊持久目标、完成／阻塞记录、空闲续跑与停止保护；协议见 [private-goal.md](private-goal.md) |
-| `ds-bot/src/host/extras/delegation-replies.js`、`ds-bot/src/shared/extras/delegation-replies.js` | 客户端和宿主共用私聊前台回执的识别规则。宿主再核对父子任务、投递编号和未读批次，直接回传则核对双方交流记录。审批、暂停、换段进行中或来源不明时跳过 |
+| `ds-bot/src/host/extras/delegation-replies.js`、`ds-bot/src/shared/extras/delegation-replies.js` | 客户端和宿主共用私聊前台回执的识别规则。宿主再核对父子任务、投递编号和未读批次，直接回传则核对双方交流记录。中断通知单独核对委派仍开放、任务为 `needs_verification` 和通知去重键，读取通知不结清子任务。审批、暂停、换段进行中或来源不明时跳过 |
 | `ds-bot/src/host/extras/pending-work.js` | 通过上游逻辑地址和现有协作数据库检查等待、子工作及未读结果，不创建数据库；供目标、新建会话和归档共用 |
 | `ds-bot/src/host/extras/archive.js` | 24 小时归档候选、保护规则、公开归档接口和冷历史读取 |
 | `ds-bot/src/host/extras/log-page.js`、`tools.js` | 所有权检查、固定真实 throughSeq 的日志分页、PTC 子调用和工具详情；截止序号只取现有 Agent 或非激活投影 |
@@ -64,7 +64,7 @@
 | `ds-bot/index.js` | 安装一个 `extras` 模块，保留上游模块顺序 |
 | `host/turns.js` | `turn/user-message` 转交宿主写入的消息 ID。结算后通知私聊目标，停止入口冻结后续续跑。阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery。保留上游事件轮次和空值处理 |
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护；附件通过 `extraConfirmSend` 复用上游最终落盘及换段检查 |
-| `host/dsh-adapter.js` | 选择「插话」时，私聊前台回执通过 `steer` 进入用户轮次或当前有效的私聊目标续跑轮次，写入 `user/message` 后释放本次投递。目标续跑需核对 `goalId`、`activation`、`runId` 和 `extraGoalView` 的启用状态。处理协作消息的轮次经 `agent/pre-step` 读取同一工作的后续结果，逐条确认。后续步骤还会复查 `next-turn` 中可核实的前台回执，包含自动换段后转交到新段的消息。仅在 `user/message` 写入后按当前会话、消息 ID 和投递编号移除原件。回归见 `ds-bot/test/delivery-durability.test.js`。巡检对唯一未读委派调用 `redriveInbox`，对漏结算的专属任务轮次复用 `notifyTurnLifecycle`。插件残留运行状态时，须由空闲 Agent 的 `turnBoundaryOf` 确认该轮已关闭，才能恢复原答案并清理残留状态。回归见 `ds-bot/test/answer-work-resume-2947.test.js` |
+| `host/dsh-adapter.js` | 选择「插话」时，私聊前台回执通过 `steer` 进入用户轮次或当前有效的私聊目标续跑轮次，写入 `user/message` 后释放本次投递。目标续跑需核对 `goalId`、`activation`、`runId` 和 `extraGoalView` 的启用状态。处理协作消息的轮次经 `agent/pre-step` 读取同一工作的后续结果，逐条确认。后续步骤还会复查 `next-turn` 中可核实的前台回执，包含自动换段后转交到新段的消息。仅在 `user/message` 写入后按当前会话、消息 ID 和投递编号移除原件。回归见 `ds-bot/test/delivery-durability.test.js`。巡检对唯一未读委派调用 `redriveInbox`。私聊漏结算时，从原投递所在轮次核实正文，再由上游 `reconcileDeliveryStatus({ autoSettle: true })` 统一结算、释放投递并唤醒上级。保存长回复附件前核实来源，事务中复核任务和会话状态。插件残留运行状态时，须由空闲 Agent 的 `turnBoundaryOf` 确认该轮已关闭，结算后仅清理对应轮次。回归见 `ds-bot/test/answer-work-resume-2947.test.js` 和 `ds-bot/test/stranded-running-settle-3783.test.js` |
 | `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
 | `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
 | `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
@@ -79,7 +79,7 @@
 | `client/command-actions.js` | `extras.privateGoal.schema:1` 时，私聊裸 `/goal` 打开目标设置；群入口不变 |
 | `host/prompt.js` | 主 Bot 先暂停并取得回执，再新建干净会话；禁止盲目重试、重放非幂等任务或把切换成功当作故障恢复 |
 | `shared/browser-endpoints.js`、`shared/remote-endpoints.js` | 按上游权限分类逐项登记增补端点；团队默认、委派、历史 diff 与资源读写分别验权，完整消息不授予终端／文件／学习审批权限，不放开原本机端点或 DSH Agent 浏览器权限 |
-| `client/settings.js` | 通用 → 基础提供默认归档和「Bot 回执」，旧宿主没有 `botReplyMode` 时隐藏回执选项。高级提供独立记忆模型。用户发消息沿用上游入口 |
+| `client/settings.js`、`client/settings-palette.js` | 通用 → 基础提供默认归档和「Bot 回执」，旧宿主没有 `botReplyMode` 时隐藏回执选项。高级提供独立记忆模型。搜索和设置页共用可见性判断，设置独立记忆模型后隐藏回顾专用模型，保留回顾开关。用户发消息沿用上游入口 |
 | `client/bot-settings.js`、`phone-page.js` | 额外卡片／设备消息与资源授权，私聊目标保留，移除重复新建会话行；手机连接页插入服务器名称及仅显式关闭的用户终端清理入口，旧服务器按字段门控 |
 | `client/team-core/actions.js` | 设置、目标、后台任务读取及固定的用户终端清理端点；换段使用上游 `newPart`，删除 `extraNewSession` 客户端动作，`team-actions.js` 保留上游兼容导出 |
 | `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源。插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权。`index.js` 在 `onHydrated` 更新预取队列，按 `retainedBy.mainView` 调整顺序，随团队轮询清理。活动 dsh-skins 接管背景时暂停 Bot 背景绘制、释放宿主令牌覆盖，观察热切换和无事件卸载以恢复上游主题 |
@@ -132,7 +132,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 仅收紧 `canOwnAgents` 的能力条件，以新版 Registry 的公开 `turnBoundaryOf` 为保守接管门槛。旧宿主使用既有 `sessionController.create`／`resolveAgent`／`fork`，由原生路径安装并维护选择状态；不通过省略报错字段或全局默认模型替换会话原模型。代价是旧宿主不享有本会话池的空闲卸载。此判断与三份真实 SDK 的恢复／分叉／选择行为一并验证，同步新上游时须重新核对契约。
 
-热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。v0.4.12 的 LLM／工具／Typert 协议 peer 仍要求至少 `0.2.2-rc.5`；旧 SDK 专项只验证会话池保护，不承诺整包支持旧 DSH。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
+热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。v0.4.13 的 LLM／工具／Typert 协议 peer 仍要求至少 `0.2.2-rc.5`；旧 SDK 专项只验证会话池保护，不承诺整包支持旧 DSH。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
 
 ## 升级顺序
 

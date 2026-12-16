@@ -5,6 +5,12 @@ import { extraText } from '../../shared/extras/copy.js'
 
 const text = (key, params) => extraText(key, language(), params)
 
+export const hasBotReplyMode = roster => roster.extras?.defaults?.schema === 1
+  && ['steer', 'queue'].includes(roster.extras.defaults.botReplyMode)
+export const hasMemoryModel = roster => roster.extras?.memoryModel?.schema === 1 && roster.memory !== false
+export const showReviewModel = roster => roster.memoryReviewAvailable === true
+  && !(roster.extras?.memoryModel?.schema === 1 && roster.prefs?.memoryModel)
+
 export function DefaultExtras({ roster, actions, run, Row, Switch, Choice }) {
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
@@ -20,8 +26,8 @@ export function DefaultExtras({ roster, actions, run, Row, Switch, Choice }) {
   return [
     h(Row, { key: 'archive-default', label: text('Archive inactive sessions by default'), hint: text('Applies to Bots that follow basic settings. Keeps the 24-hour limit and all active-work protections.') },
       h(Switch, { label: text('Archive inactive sessions by default'), on: defaults.autoArchive === true, disabled, onChange: autoArchive => save({ autoArchive }) })),
-    (defaults.botReplyMode === 'steer' || defaults.botReplyMode === 'queue') && h(Row, {
-      key: 'bot-replies', label: text('Bot replies'),
+    hasBotReplyMode(roster) && h(Row, {
+      key: 'bot-replies', label: text('Bot replies'), settingId: 'bot-replies',
       hint: text('In private chats, steer delivers delegation results at the next available step. Queue waits until the current turn ends.'),
     }, h(Choice, {
       label: text('Bot replies'), value: defaults.botReplyMode, disabled,
@@ -35,7 +41,7 @@ export function MemoryModelSettings({ roster, actions, run, Row, ModelMenu }) {
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const selection = roster.prefs?.memoryModel
-  const supported = roster.extras?.memoryModel?.schema === 1 && roster.memory !== false && typeof actions.setPrefs === 'function'
+  const supported = hasMemoryModel(roster) && typeof actions.setPrefs === 'function'
   const current = useRef(null)
   current.current = { selection, supported, readOnly: Boolean(roster.readOnly), actions }
   if (!supported) return null
@@ -49,7 +55,7 @@ export function MemoryModelSettings({ roster, actions, run, Row, ModelMenu }) {
       .finally(() => { saving.current = false; setBusy(false) })
   }
   const disabled = busy || Boolean(roster.readOnly)
-  return h(Row, { label: text('Memory model'), className: 'bt-set-model',
+  return h(Row, { label: text('Memory model'), className: 'bt-set-model', settingId: 'memory-model',
     hint: text('Used for memory reviews, tidying, summaries and learning, including local Bots. Takes priority over the review model. Default thinking follows the selected model.') },
   h(ModelMenu, {
     key: `${selection?.model ?? 'inherit'}:${disabled}`,

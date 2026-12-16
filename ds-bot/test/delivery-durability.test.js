@@ -370,6 +370,78 @@ test('选择排队后，私聊委派回执等当前轮结束才进入模型，�
   }
 })
 
+test('私聊当轮按顺序收到待核实通知和正常结果，不会自动重做或结清中断的任务', async (t) => {
+  const { rt, agents, steps, calls } = await createReplyRig(t)
+  const main = agents.get('dm-a')
+  const db = rt.coordDb
+  try {
+    main.followup({ id: 'start', role: 'user', content: textBlock('开始'), source: { kind: 'user' } })
+    await settle(() => calls.length === 1)
+    rt.openWork('w_held', { from: 'a', to: 'b', toSession: 'dm-b' })
+    rt.openWork('w_complete', { from: 'a', to: 'c', toSession: 'dm-c' })
+    db.pauseWork('w_held', { status: 'needs_verification', reason: 'failed_with_interrupted_tools', detail: { interruptedTools: ['check'] } })
+    rt.closeWork('w_complete', 'Reviewer', 'REVIEWER_RESULT')
+    await rt.kickScheduler()
+    await settle(() => main.inbox.nextStep.some(m => m.source?.role === 'reply'))
+    assert.equal(calls.length, 1)
+    assert.equal(db.listInbox('fg:a', { unreadOnly: true, includeNotes: false }).length, 2)
+    steps[0].resolve()
+    await settle(() => calls.length === 2)
+    assert.match(calls[1], /interrupted[\s\S]*REVIEWER_RESULT/)
+    assert.equal(db.listInbox('fg:a', { unreadOnly: true, includeNotes: false }).length, 0)
+    assert.equal(db.getWork('w_held').status, 'needs_verification')
+    assert.equal(db.listCalls({ childWorkId: 'w_held' })[0].status, 'open')
+    steps[1].resolve()
+    steps[2].resolve()
+    await main.whenIdle()
+    assert.equal(main.session.snapshotEvents().filter(e => e.type === 'turn/start').length, 1)
+    assert.equal(calls.at(-1).split('REVIEWER_RESULT').length, 2)
+    assert.equal(main.inbox.nextTurn.length, 0)
+  } finally {
+    for (const step of steps) step.resolve()
+  }
+})
+
+test('分派方处理首份回执时，后到的中断通知和正常回执在下一步分别确认', async (t) => {
+  const { rt, agents, steps, calls } = await createReplyRig(t)
+  const main = agents.get('dm-a')
+  const db = rt.coordDb
+  try {
+    rt.openWork('w_first', { from: 'a', to: 'b', toSession: 'dm-b' })
+    rt.closeWork('w_first', 'Writer', 'FIRST_RESULT')
+    await rt.kickScheduler()
+    await settle(() => calls.length === 1)
+    assert.match(calls[0], /FIRST_RESULT/)
+    assert.equal(rt.hasActiveSessionClaim(main.id), true)
+
+    rt.openWork('w_held', { from: 'a', to: 'b', toSession: 'dm-b' })
+    rt.openWork('w_next', { from: 'a', to: 'c', toSession: 'dm-c' })
+    db.pauseWork('w_held', { status: 'needs_verification', reason: 'failed_with_interrupted_tools' })
+    rt.closeWork('w_next', 'Reviewer', 'NEXT_RESULT')
+    await rt.kickScheduler()
+    const unread = () => db.listInbox('fg:a', { unreadOnly: true, includeNotes: false })
+    const rows = unread()
+    assert.deepEqual(rows.map(row => row.payload.replyTo), ['w_held', 'w_next'])
+    steps[0].resolve()
+    await settle(() => calls.length === 2)
+    assert.match(calls[1], /FIRST_RESULT[\s\S]*interrupted[\s\S]*NEXT_RESULT/)
+    assert.deepEqual(unread(), [])
+    assert.equal(rt.hasActiveSessionClaim(main.id), true)
+    steps[1].resolve()
+    steps[2].resolve()
+    await main.whenIdle()
+    const events = main.session.snapshotEvents()
+    assert.equal(events.filter(event => event.type === 'turn/start').length, 1)
+    const replies = events.filter(event => event.type === 'user/message' && event.data.source?.coordExactSeq !== undefined)
+    assert.deepEqual(replies.map(event => event.data.source.coordExactSeq), rows.map(row => row.seq))
+    assert.equal(db.getWork('w_held').status, 'needs_verification')
+    assert.equal(db.listCalls({ childWorkId: 'w_held' })[0].status, 'open')
+    assert.equal(rt.hasActiveSessionClaim(main.id), false)
+  } finally {
+    for (const step of steps) step.resolve()
+  }
+})
+
 test('私聊委派回执在审批结束后进入当前轮，手动排队的输入保持原位', async (t) => {
   const rig = await createReplyRig(t)
   const { rt, agents, steps, calls } = rig

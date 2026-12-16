@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 const manifest = JSON.parse(readFileSync(new URL('../../addons/manifest.json', import.meta.url), 'utf8'))
 
 test('正式版固定基线和所有接入点可定位，不依赖滚动 dev', () => {
-  assert.equal(manifest.upstream.commit, 'f45bf59c9820616ed0d774d96eb2dc28f51a9288')
-  assert.equal(manifest.upstream.version, '0.4.12')
+  assert.equal(manifest.upstream.commit, '9f5c1ee38f2e6da145afeed8e3559384089d22b6')
+  assert.equal(manifest.upstream.version, '0.4.13')
   for (const hook of manifest.hooks) {
     const text = readFileSync(new URL(`../../${hook.path}`, import.meta.url), 'utf8')
     for (const anchor of [hook.anchor, ...(hook.anchors ?? [])]) {
