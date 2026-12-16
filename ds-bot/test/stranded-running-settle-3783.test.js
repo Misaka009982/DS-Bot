@@ -1084,7 +1084,10 @@ describe('#3783 stranded running work settlement via D2 reconciliation', () => {
     assert.equal(env.rt.coordDb.getWork(work.workId).status, 'failed')
   })
 
-  it('persists keepResultFile, resultLength, and attachLong metadata when recovering a long completed nested delegation', async () => {
+  it('persists keepResultFile, resultLength, and attachLong metadata when recovering a long completed nested delegation', () => checkNestedResult())
+  it('私聊嵌套委派恢复时，附件和结果文件都只保存原投递的长回复', () => checkNestedResult('bot'))
+
+  async function checkNestedResult(originKind) {
     const mainAgent = makeFakeAgent('sess-main')
     const midAgent = makeFakeAgent('sess-mid')
     const workerAgent = makeFakeAgent('sess-worker')
@@ -1099,11 +1102,11 @@ describe('#3783 stranded running work settlement via D2 reconciliation', () => {
     const keptFiles = []
     const attachedCalls = []
     env.rt.keepResultFile = (wid, text) => {
-      keptFiles.push({ wid, length: text.length })
+      keptFiles.push({ wid, text })
       return `results/${wid}.txt`
     }
     env.rt.attachLong = async (text, name) => {
-      attachedCalls.push({ name, length: text.length })
+      attachedCalls.push({ name, text })
       return {
         text: `${text.slice(0, 120)}... [attached]`,
         files: [{ name, path: `/tmp/${name}` }],
@@ -1132,6 +1135,7 @@ describe('#3783 stranded running work settlement via D2 reconciliation', () => {
       botId: 'worker',
       kind: 'task',
       logicalAddress: 'task:w-3783-child-long',
+      originKind,
       sessionId: 'sess-worker',
       parentWorkId: parentTask.workId,
       goal: 'Produce full long report',
@@ -1153,12 +1157,13 @@ describe('#3783 stranded running work settlement via D2 reconciliation', () => {
     await env.rt.kickScheduler({ workId: childWork.workId })
     assert.equal(env.rt.coordDb.getWork(childWork.workId).status, 'running')
 
-    const longBody = 'Long nested analysis line.\n'.repeat(1200) // ~32,400 chars (> TEXT_KEPT 2000 and > MESSAGE_INLINE_MAX 16000)
+    const longBody = 'Long nested analysis line.\n'.repeat(1200).trimEnd()
+    if (originKind === 'bot') recordCompletedDelivery(workerAgent, longBody)
     env.ctx.sessionController.deliveryStatus = async () => ({
       status: 'completed',
       consumed: true,
       turn: 1,
-      assistantText: longBody,
+      assistantText: originKind === 'bot' ? '其他摘要'.padEnd(longBody.length, '文') : longBody,
     })
 
     const res = await env.rt.recoverStrandedRunningWorkAsync(childWork.workId, { reason: 'periodic_reconcile', kick: false })
@@ -1166,9 +1171,9 @@ describe('#3783 stranded running work settlement via D2 reconciliation', () => {
     assert.equal(res.outcome, 'done')
     assert.equal(keptFiles.length, 1, 'nested non-foreground parent must persist full result file via rt.keepResultFile')
     assert.equal(keptFiles[0].wid, childWork.workId)
-    assert.equal(keptFiles[0].length, longBody.length)
+    assert.equal(keptFiles[0].text, longBody)
     assert.equal(attachedCalls.length, 1, 'reply exceeding MESSAGE_INLINE_MAX must offload via rt.attachLong')
-    assert.equal(attachedCalls[0].length, longBody.length)
+    assert.equal(attachedCalls[0].text, longBody)
 
     const settledCalls = env.rt.coordDb.listCalls({ parentWorkId: parentTask.workId })
     const nestedCall = settledCalls.find(c => c.childWorkId === childWork.workId)
@@ -1181,5 +1186,5 @@ describe('#3783 stranded running work settlement via D2 reconciliation', () => {
     assert.equal(parentInbox[0].payload.length, longBody.length)
     assert.equal(parentInbox[0].payload.files?.[0]?.name, 'Answer from Worker.txt')
     assert.ok(parentInbox[0].payload.renderedText.length < longBody.length, 'inlined renderedText must use the offloaded attachLong summary')
-  })
+  }
 })
