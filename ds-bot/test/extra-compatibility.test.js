@@ -5,8 +5,12 @@ import { readFileSync } from 'node:fs'
 const manifest = JSON.parse(readFileSync(new URL('../../addons/manifest.json', import.meta.url), 'utf8'))
 
 test('正式版固定基线和所有接入点可定位，不依赖滚动 dev', () => {
-  assert.equal(manifest.upstream.commit, '9f5c1ee38f2e6da145afeed8e3559384089d22b6')
-  assert.equal(manifest.upstream.version, '0.4.13')
+  assert.equal(manifest.upstream.commit, 'e818174f1d48b06150989ee21239c2ed5bf05e66')
+  assert.equal(manifest.upstream.version, '0.4.15')
+  assert.equal(manifest.addonVersion, '1.15.0')
+  assert.equal(manifest.packageVersion, '0.4.15-addons.1')
+  const releaseWorkflow = readFileSync(new URL('../../.github/workflows/release-addons.yml', import.meta.url), 'utf8')
+  assert.ok(releaseWorkflow.includes(`ref: ${manifest.upstream.commit}`))
   for (const hook of manifest.hooks) {
     const text = readFileSync(new URL(`../../${hook.path}`, import.meta.url), 'utf8')
     for (const anchor of [hook.anchor, ...(hook.anchors ?? [])]) {

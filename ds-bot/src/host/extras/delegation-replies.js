@@ -69,7 +69,7 @@ export function canJoinTurn(rt, db, work, agent) {
     // 旧版直接回传不占前台投递，所属工作可以已经空闲或仍在等其他子任务。
     if (!['running', 'idle', 'waiting', 'queued'].includes(work.status)) return false
     const info = live.info
-    if (info === undefined) return live.userInput === true || live.foregroundJobWake === true
+    if (info === undefined) return (live.foregroundInput ?? live.userInput) === true || live.foregroundJobWake === true
     if (info.role === 'reply' && info.coordWorkId === undefined) {
       return isForegroundReply(info, work.botId) && matchesDirectReply(rt, db, work, info)
     }

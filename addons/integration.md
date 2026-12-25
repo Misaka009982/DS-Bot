@@ -2,8 +2,8 @@
 
 ## 固定基线
 
-- 正式版本：`0.4.13`（`Fei-Craft/DS-Bot`）。
-- 完整提交：`9f5c1ee38f2e6da145afeed8e3559384089d22b6`。
+- 正式版本：`0.4.15`（`Fei-Craft/DS-Bot`）。
+- 完整提交：`e818174f1d48b06150989ee21239c2ed5bf05e66`。
 - 增补版本／发布 tag／包版本：统一由 `manifest.json` 记录，禁止猜测最新版。
 - 依赖锁文件沿用选定的上游正式提交，不修改 DSH 安装文件或用户的 `.dsh` 数据。
 
@@ -11,7 +11,7 @@
 
 相似功能优先使用上游实现；与用户已确认需求不一致时，只保留必要的增补差异，不用旧补丁覆盖上游新机制。
 
-| 功能 | v0.4.13 的处理 |
+| 功能 | v0.4.15 的处理 |
 | --- | --- |
 | 主 Bot 管理工具 | 采用上游宿主级工具／提示词过滤及会话隔离；旧版逐 Agent 监听器补丁不再保留。增补只登记 `pause_bot`／`new_bot_session`，并在叫停时暂停私聊目标 |
 | Bot 协作、群目标、隐藏工作 | `dsh-adapter.js` 增补私聊委派回执的当轮读取和空闲恢复。沿用上游协作数据库、启动恢复、群聊调度和用户插话机制，不接入旧 `extraKeepForeground` 例外 |
@@ -22,7 +22,7 @@
 | 工作区、终端及委派 | 上游桌面实现及本机端点边界保持原样；额外目录新增按 Session 的原生写授权，远程资源仍使用真实父子归属、受限根和逐设备读写授权 |
 | 群聊 API 与私密信息 | 采用 v0.4.7 的编排轮次／跨段结算与匿名密钥投影，移除旧 `api/runs.js` 补丁；增补日志、工具详情、修改和嵌套委派同步套用所属群的投影，不暴露 `vault_shell` 参数 |
 | 记忆模型及开关 | 采用上游自动回顾的开关、取消和冷读取；增补 `memoryModel` 统一覆盖回顾／整理／摘要／学习及本地 CLI 辅助请求，优先于上游 `memoryReviewModel`，省略默认思考档位，失败不回退。清除统一配置后恢复上游路线 |
-| 会话内存 | 支持新版 Registry 等宿主能力时由上游 `sessionPool` 持有会话，沿用上游空闲卸载阈值（v0.4.13 默认 5 分钟）、冷读取、租约、保活和按需恢复。旧版仍交由宿主 `sessionController` 创建／恢复／分叉。DSH 客户端按窗口对团队会话的状态预取限流 |
+| 会话内存 | 支持新版 Registry 等宿主能力时由上游 `sessionPool` 持有会话，沿用上游空闲卸载阈值（以 v0.4.15 固定提交为准）、冷读取、租约、保活和按需恢复。旧版仍交由宿主 `sessionController` 创建／恢复／分叉。DSH 客户端按窗口对团队会话的状态预取限流 |
 | 学习提案 | 复用上游提案内容、结算与批准／拒绝入口；保留用户要求的独立设备开关，并在执行前重新校验授权 |
 
 ## 独立模块
@@ -55,7 +55,7 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 45 个固定接入文件（139 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 45 个固定接入文件（140 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
@@ -66,8 +66,8 @@
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护；附件通过 `extraConfirmSend` 复用上游最终落盘及换段检查 |
 | `host/dsh-adapter.js` | 选择「插话」时，私聊前台回执通过 `steer` 进入用户轮次、同一私聊的后台工具完成后单独唤起的轮次或当前有效的私聊目标续跑轮次，写入 `user/message` 后释放本次投递。入队时按当前引擎能力判断能否插话，避免前台任务残留的 `executionKind` 或会话激活前的能力影响回执。目标续跑需核对 `goalId`、`activation`、`runId` 和 `extraGoalView` 的启用状态。处理协作消息的轮次经 `agent/pre-step` 读取同一工作的后续结果，逐条确认。后续步骤还会复查 `next-turn` 中可核实的前台回执，包含自动换段后转交到新段的消息。仅在 `user/message` 写入后按当前会话、消息 ID 和投递编号移除原件。回归见 `ds-bot/test/delivery-durability.test.js`。巡检对唯一未读委派调用 `redriveInbox`。私聊漏结算时，从原投递所在轮次核实正文，再由上游 `reconcileDeliveryStatus({ autoSettle: true })` 统一结算、释放投递并唤醒上级。保存长回复附件前核实来源，事务中复核任务和会话状态。插件残留运行状态时，须由空闲 Agent 的 `turnBoundaryOf` 确认该轮已关闭，结算后仅清理对应轮次。回归见 `ds-bot/test/answer-work-resume-2947.test.js` 和 `ds-bot/test/stranded-running-settle-3783.test.js` |
 | `host/delivery.js` | 旧任务直接回传在入队前核对已写入的双方交流记录、父子任务和前台会话，再按 `canJoinTurn` 选择插话或排队。插话时移除已核实的旧前台 `work` 标记，避免轮末再次补发。送达标记仍在会话刷盘后写入 |
-| `host/local-agents/adapter.js` | 委派回执不能充当等待中的工具答复。仅有回执时保留 CLI 交付位置，待工具取得答复后一起处理。Codex CLI 和 Claude Code 沿用各自的插话和防丢消息处理，ACP 引擎仍排队 |
-| `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
+| `host/local-agents/adapter.js` | 委派回执不能充当等待中的工具答复。仅有回执时保留 CLI 交付位置，待工具取得答复后一起处理；继续沿用上游分批卡片答复匹配。Codex CLI 和 Claude Code 沿用各自的插话和防丢消息处理，ACP 引擎仍排队 |
+| `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，保留上游按实际 provider 执行的跨提供方脱敏、失败重试约束和显式配置不回退 |
 | `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
 | `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
 | `host/phone.js` | 从真实配对记录验权，传递消息／资源授权上下文，设备列表显示独立读写授权；`phone-set.serverName` 保存服务器扫码名称，二维码与浏览器链接只变显示名，原身份／授权不变 |
@@ -108,7 +108,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`。`autoArchive` 和 `botReplyMode` 可分别更新，回包为 `extras.defaults: { schema: 1, autoArchive, botReplyMode }`。`botReplyMode` 仅接受 `steer`（默认）或 `queue`，不能单独给某个 Bot 设置。全局和 Bot 的旧 `messageMode` 不再参与发送或目标判断，也不回传。两个设置端点写入该字段均返回 `bot/invalid`。保存时清理对应废弃字段，失败回退原值，读取不写入存储。
 
-`canJoinTurn` 在协作调度、直接回传和后续 `agent/pre-step` 都检查团队设置。`queue` 关闭私聊回执的当轮插入，包括已排队的直接回传和处理首份回执时后到的结果。切回 `steer` 后重新核对未读回执。已交给宿主当前轮的消息照常确认，执行方的漏结算恢复不受设置影响。
+`canJoinTurn` 在协作调度、直接回传和后续 `agent/pre-step` 都检查团队设置。`queue` 关闭私聊回执的当轮插入，包括已排队的直接回传和处理首份回执时后到的结果。切回 `steer` 后重新核对未读回执。插话判断在上游会话激活、能力准备和实际消息入队完成后执行；已交给宿主当前轮的消息照常确认，执行方的漏结算恢复不受设置影响。
 
 用户消息采用上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 和输入框传入的 mode，不保留发送包装或异步模式上下文。当前私聊只提前读取核实过的前台委派回执，保留前台与隐藏委派隔离、旧任务只读、群聊和定时输入规则。
 
@@ -134,7 +134,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 仅收紧 `canOwnAgents` 的能力条件，以新版 Registry 的公开 `turnBoundaryOf` 为保守接管门槛。旧宿主使用既有 `sessionController.create`／`resolveAgent`／`fork`，由原生路径安装并维护选择状态；不通过省略报错字段或全局默认模型替换会话原模型。代价是旧宿主不享有本会话池的空闲卸载。此判断与三份真实 SDK 的恢复／分叉／选择行为一并验证，同步新上游时须重新核对契约。
 
-热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。v0.4.13 的 LLM／工具／Typert 协议 peer 仍要求至少 `0.2.2-rc.5`；旧 SDK 专项只验证会话池保护，不承诺整包支持旧 DSH。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
+热更新不销毁已存活 Agent，其旧钩子可能继续存在，所以安装修复包后必须完整退出并重新启动宿主。v0.4.15 的 LLM／工具／Typert 协议 peer 仍须以固定提交和 CI 声明为准；旧 SDK 专项只验证会话池保护，不承诺整包支持旧 DSH。测试、构建、打包及版本覆盖详见 [verification.md](verification.md)，不修改 DSH 安装或用户数据。
 
 ## 升级顺序
 

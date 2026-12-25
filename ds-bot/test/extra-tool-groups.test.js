@@ -24,7 +24,7 @@ test('正文、用户输入、可见协作事件、工具卡片和轮次边界�
     { key: 'note', kind: 'context', anchorSeq: 2, location: { turn: { turn: 1 } }, data: { source: { kind: 'bot', role: 'reply', senderSessionId: 'another' } } }]) {
     assert.deepEqual(lengths(nativeToolGroups([tool(1), boundary, tool(3)])), [1, 1])
   }
-  for (const name of ['ask_user', 'open_canvas', 'open_reader']) {
+  for (const name of ['ask_user', 'open_canvas', 'open_reader', 'cua_run_code']) {
     assert.deepEqual(lengths(nativeToolGroups([tool(1), tool(2, name), tool(3)])), [1, 1, 1])
   }
   assert.deepEqual(lengths(nativeToolGroups([tool(1), tool(2, 'read', 2)])), [1, 1])

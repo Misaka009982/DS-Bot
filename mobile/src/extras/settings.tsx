@@ -23,7 +23,7 @@ export function PermissionChoices({ bot, room }: { bot?: Bot; room?: Room }) {
   const saved = room ? room.permission ?? 'inherit' : bot?.permission ?? catalog.defaultPreset
   const options = room ? [{ value: 'inherit', name: text("Each Bot's own permission") }, ...catalog.options] : catalog.options
   const change = async (value: string) => {
-    if (busy) return
+    if (busy || team.readOnly) return
     const gen = generation.current
     setBusy(true); setError('')
     try {
@@ -31,7 +31,7 @@ export function PermissionChoices({ bot, room }: { bot?: Bot; room?: Room }) {
     } catch (failure) { if (generation.current === gen) setError((failure as Error).message) }
     finally { if (generation.current === gen) setBusy(false) }
   }
-  const disabled = busy || !online || team.extras.remotePermissions !== true || Platform.OS === 'web'
+  const disabled = busy || !online || Boolean(team.readOnly) || team.extras.remotePermissions !== true || Platform.OS === 'web'
   return <View style={{ padding: 12, gap: 8 }}>
     <Text style={[typeScale.small, { color: p.ink2 }]}>{text(Platform.OS === 'web' ? 'Permission changes need the phone app.' : 'Off by default for each paired computer. Every permission change still asks for a device unlock.')}</Text>
     {options.map(option => <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: option.value === saved, disabled }} disabled={disabled}
