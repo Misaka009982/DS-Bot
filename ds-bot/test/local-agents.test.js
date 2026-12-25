@@ -374,6 +374,30 @@ test('claude: a settled answer and simultaneous input during the wait each arriv
   assert.ok(!second.text.includes('The calls that were waiting on the user are settled'), `continuation must not duplicate the answer: ${second.text}`)
 })
 
+for (const separate of [false, true]) {
+  test(`Claude Code 等待工具答复时，回执与用户答复${separate ? '先后' : '同时'}到达，只用用户答复结束工具`, async (t) => {
+    const adapter = makeAdapter({ claudeArgs: ['--drop-mid-tool-input'] })
+    t.after(() => adapter.dispose())
+    const request = messages => options('claude-reply', messages, { provider: 'local-claude-code' })
+    const start = user('m1', 'please call-tool now')
+    const first = await collect(adapter.stream(request([start])))
+    assert.equal(first.finish.kind, 'tool-calls')
+    const receipt = { ...user('m2', 'WRITER_RESULT'), source: { kind: 'bot', form: 'relay', role: 'reply', replyTo: 'w_writer', senderSessionId: 'writer', coordWorkId: 'fg:main' } }
+    if (separate) {
+      const waiting = await collect(adapter.stream(request([start, receipt])))
+      assert.equal(waiting.finish.kind, 'stop')
+      assert.equal(waiting.text, '')
+      const live = adapter.live.get('claude-reply')
+      assert.ok(live.pending.has(first.calls[0].id))
+      assert.equal(live.handed, start.id)
+    }
+    const result = await collect(adapter.stream(request([start, receipt, user('m3', 'USER_ANSWER')])))
+    assert.equal(result.finish.kind, 'stop')
+    assert.match(result.text, /tool said: USER_ANSWER[\s\S]*ok: WRITER_RESULT/)
+    assert.equal(result.text.split('WRITER_RESULT').length, 2)
+  })
+}
+
 // #1170 normal path must not regress: input after the turn settled goes out
 // straight away, no queue involved.
 test('claude: input after the bridged turn ended starts its own turn (#1170)', async (t) => {

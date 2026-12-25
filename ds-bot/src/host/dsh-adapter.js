@@ -14,7 +14,7 @@ import { isMissingSessionError } from './threads.js'
 import { providerRetryAfterMsOf } from './overload.js'
 import { answerSender, BLOCKING_CODES } from './turns.js'
 import { terminalWorkResultText } from './work-result.js'
-import { canJoinTurn, closedDelegationEntry, completedDelegationText, isDelegationResult, isPrivateDelegation, matchesDirectReply, matchesQueuedBatch, parkedDelegation, privateChatReady } from './extras/delegation-replies.js'
+import { canJoinTurn, closedDelegationEntry, completedDelegationText, foregroundReplyMessage, isDelegationResult, isPrivateDelegation, matchesDirectReply, matchesQueuedBatch, parkedDelegation, privateChatReady } from './extras/delegation-replies.js'
 
 const isWakingPreStepMessage = (msg) => {
   const src = msg?.source
@@ -3115,8 +3115,7 @@ export function install(rt) {
         if (!matchesActiveRetryDelivery(src, claim) || !matchesQueuedBatch(db, work, src)) continue
         claim.joinedReply = true
       } else if (!matchesDirectReply(rt, db, work, src)) continue
-      // 旧版用 work 标识前台，turns.js 会把它当成其他任务的来信并在轮末补发。
-      replies.push(src.work === undefined ? message : { ...message, source: { ...src, work: undefined } })
+      replies.push(foregroundReplyMessage(message))
     }
     return replies
   }
@@ -3327,7 +3326,7 @@ export function install(rt) {
       }
       const joinResult = work.kind === 'foreground' && !fallbackYieldedSessions.has(sessionId)
         && canJoinTurn(rt, coordDb, latestBeforeSend, agent) && unreadMessages.every(row => isDelegationResult(coordDb, latestBeforeSend, row))
-      const useSteer = (msgPayload.steer === true || joinResult) && cliCap?.supportsSteer !== false
+      const useSteer = joinResult || (msgPayload.steer === true && cliCap?.supportsSteer !== false)
       sendAttempted = true
       if (useSteer && typeof agent.steer === 'function') {
         if (joinResult) claimRecord.joinedReply = true
@@ -3606,13 +3605,13 @@ export function install(rt) {
   }
 
   // 用户插话可能跳过 turn/end。前台轮次写入回执后即可归还投递。
-  function consumeJoinedReply(db, { sessionId, source, turn }) {
+  function consumeJoinedReply(db, { sessionId, source, turn, joinedJobReply }) {
     const live = rt.live?.get(sessionId)
     if (!Number.isInteger(turn) || live?.turn !== turn) return false
     const opener = live.info
     // 直接回传开启的轮次不持有协作投递。协作回执自己开启的轮次仍需保留投递直到轮末。
     const direct = opener?.coordWorkId === undefined && isForegroundReply(opener, rt.chatOwners?.get(sessionId))
-    if (opener === undefined ? !live.userInput : !direct && !['private-goal', 'handoff', 'continue', 'resume'].includes(opener.role)) return false
+    if (opener === undefined ? !live.userInput && !joinedJobReply : !direct && !['private-goal', 'handoff', 'continue', 'resume'].includes(opener.role)) return false
     const claim = activeClaims.get(sessionId)
     if (!claim?.joinedReply || !matchesActiveRetryDelivery(source, claim) || source.idempotencyKey !== claim.deliveryKey
       || source.coordThroughSeq !== claim.claimedInboxSeq || stoppingWorkIds.has(claim.workId)) return false

@@ -104,9 +104,14 @@ test('私聊回执显示来源和任务号，只能打开双方记录，不计�
   const mixed = render([row('u1', 'user', '私聊输入'), row('u2', 'schedule', '稍后发送')], [receipt])
   assert.ok(mixed.texts.includes('2 queued messages'))
   assert.match(mixed.texts.join(' '), /#W524/)
+  assert.ok(mixed.texts.includes('Steer'))
+  assert.ok(!mixed.texts.includes('Queued'))
   const direct = { ...receipt, source: { ...receipt.source, coordWorkId: undefined, work: 'fg:a' } }
   assert.match(render([direct]).texts.join(' '), /#W524/)
-  assert.equal(render([receipt], [receipt]).buttons.length, 1)
+  const both = render([receipt], [receipt])
+  assert.equal(both.buttons.length, 1)
+  assert.ok(both.texts.includes('Steer'))
+  assert.ok(!both.texts.includes('Queued'))
   assert.deepEqual(render([receipt], [], 'a').texts, [])
   assert.deepEqual(render([]).texts, [])
   for (const change of [{ role: 'request' }, { roomId: 'g' }, { work: 'hidden' }, { work: 'fg:c' }, { coordWorkId: 'fg:c' }, { senderSessionId: 'unknown' }]) {

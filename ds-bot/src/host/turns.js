@@ -6,10 +6,12 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import { carrierKeyOf } from '@deepseek-ai/dsh-scope'
 import { CONSECUTIVE_TOOL_ERROR_PAUSE, HANDOFF_ACK, isSilentTurnText, isWorkTool, LATE_ANSWER, MESSAGE_INLINE_MAX, REFERENCE_KIND, REPEAT_TOOL_CALL_PAUSE, REPEAT_TOOL_CYCLE_PAUSE, REPLY_KIND, SOURCE_KIND, STEER_CUT, USER_UI_TOOLS, VAULT_SHELL_TOOL } from './constants.js'
 import { cleanText } from './diagnostics.js'
+import { isContextOnlySource } from './context-messages.js'
 import { absoluteLinks } from './links.js'
 import { splitRef, stripReasoning, textOf } from './text.js'
 import { threadCurrentOfPart } from './threads.js'
 import { viaOf } from '../shared/im-platforms.js'
+import { isForegroundReply } from '../shared/extras/delegation-replies.js'
 import { presentedFiles } from '../shared/group-replies.js'
 import { localTeamCall } from './local-agents/engines.js'
 import { reminderText } from './schedules.js'
@@ -2554,12 +2556,30 @@ export function install(rt) {
     switch (event.type) {
       case 'job/registered': {
         const { owner, jobId, toolCall } = event.data ?? {}
-        if (owner !== id || !rt.groupOwners.has(id) || entry.turn === undefined || typeof jobId !== 'string'
+        if (owner !== id || entry.turn === undefined || typeof jobId !== 'string'
           || !entry.calls?.has(toolCall?.rootCallId ?? toolCall?.callId)) break
+        if (!rt.groupOwners.has(id)) {
+          // 同一私聊也会执行别人的委派，只有前台启动的工具可以唤起前台续轮。
+          const botId = rt.chatOwners.get(id)
+          if (!jobId || !botId || rt.chatOf(botId) !== id || rt.taskOwners?.has(id)
+            || entry.info !== undefined || (!entry.userInput && !entry.foregroundJobWake)) break
+          const jobs = entry.foregroundJobs ??= new Map()
+          jobs.set(jobId, { botId, turn: entry.turn, completed: false })
+          if (jobs.size > STOPPED_KEPT) jobs.delete(jobs.keys().next().value)
+          break
+        }
         let jobTurns = roomJobTurns.get(id)
         if (jobTurns === undefined) roomJobTurns.set(id, jobTurns = new Map())
         jobTurns.set(jobId, entry.turn)
         if (jobTurns.size > STOPPED_KEPT) jobTurns.delete(jobTurns.keys().next().value)
+        break
+      }
+      case 'job/settled': {
+        const { jobId, status, cause } = event.data ?? {}
+        const job = entry.foregroundJobs?.get(jobId)
+        if (!job) break
+        if (status === 'completed' && cause !== 'teardown') job.completed = true
+        else entry.foregroundJobs.delete(jobId)
         break
       }
       case 'subagent/catalog': {
@@ -2721,12 +2741,22 @@ export function install(rt) {
         }
         break
       }
+      case 'step/start':
+        if (entry.turn !== undefined && event.data?.turn === entry.turn) entry.inputStep = event.data.step
+        break
       case 'turn/start': {
         // A model that could not be applied before is tried again now that a turn has
         // proved its Session can be reached; the first try may have come too early (#1937).
         if (rt.readOnly?.() === undefined) void rt.retryModel?.(rt.selfOf?.(id))
         const quietStart = entry.pending === undefined && entry.carry === undefined && hasQuietEngineSwitchFor(id)
         if (!quietStart) setActivity(id, 'thinking')
+        // 只接续紧邻开轮事件的本人私聊，不能把上一轮或另一项委派算作当前用户输入。
+        const input = entry.pendingUser
+        entry.pendingUser = undefined
+        const userStarted = input !== undefined && input.seq + 1 === event.seq
+          && (input.turn === undefined || input.turn === event.data.turn)
+          && entry.turn === undefined && entry.pending === undefined && entry.carry === undefined && !quietStart
+          && rt.chatOwners.get(id) === input.botId && rt.chatOf(input.botId) === id && !rt.taskOwners?.has(id)
         entry.turn = event.data.turn
         bumpTurnGen(id)
         const blocked = rt.botOf(rt.selfOf(id))?.blocked
@@ -2757,9 +2787,12 @@ export function install(rt) {
         entry.joined = []
         entry.later = []
         entry.retrying = false
-        entry.answers = false
-        entry.opened = false
-        entry.userInput = false
+        entry.answers = userStarted
+        entry.opened = userStarted
+        entry.hadUserMessage = userStarted
+        entry.inputStep = undefined
+        entry.foregroundJobWake = undefined
+        entry.userInput = userStarted
         entry.steeredAt = undefined
         entry.carried = false
         const claimedPending = entry.pending
@@ -2811,6 +2844,9 @@ export function install(rt) {
       }
       case 'user/message': {
         const source = event.data?.source
+        // 同批开轮的排队回执仍须认领投递。只有后续步骤插入的回执才沿用工具唤起的轮次。
+        const joinedJobReply = entry.foregroundJobWake === true && entry.inputStep > 1
+          && isForegroundReply(source, rt.chatOwners.get(id))
         // Forward every user/message (including silent notes with coordNoteSeq) to dsh-adapter
         // before filtering pure context notices so SQLite inbox acks happen at durable commit time.
         rt.notifyTurnLifecycle?.({
@@ -2818,6 +2854,7 @@ export function install(rt) {
           sessionId: id,
           turn: entry.turn,
           messageId: event.data?.id ?? event.data?.message?.id,
+          ...(joinedJobReply ? { joinedJobReply } : {}),
           source,
           time: event.time ?? Date.now(),
         })
@@ -2841,6 +2878,10 @@ export function install(rt) {
         }
         // Pure context notices inform the model without opening/claiming a turn or expecting a reply.
         if (source?.kind === SOURCE_KIND && (source.role === 'task-handoff' || source.silent === true || source.role === 'note' || source.role === 'cancelled' || source.role === 'stopped')) break
+        // 时钟和记忆快照不参与判断。首步混入其他唤醒消息时沿用原有归属规则。
+        const initialInput = entry.inputStep === 1 && !isContextOnlySource(source)
+        const firstInput = initialInput && entry.foregroundJobWake === undefined
+        if (initialInput) entry.foregroundJobWake = false
         if (source?.kind === 'subagent-settled' || source?.kind === 'agent-message') {
           const childId = typeof source.senderSessionId === 'string' ? source.senderSessionId : undefined
           if (source.kind === 'subagent-settled' && childId !== undefined) {
@@ -2863,10 +2904,17 @@ export function install(rt) {
             if (stopReason !== undefined && rt.groupOwners.has(id)) noteSubagentFailure(id, childId, { stopReason, helper: label })
           }
         } else if (source?.kind === 'tool-jobs') {
+          const jobId = source.progress === true ? undefined : extractToolJobId(source, event.data?.content)
+          const job = entry.foregroundJobs?.get(jobId)
+          if (job) entry.foregroundJobs.delete(jobId)
           if (isToolJobSuppressed(id, source, event.data?.content, { consume: true })) {
             entry.suppressedToolJobs = true
             cancelAgentKeepingInbox(id, { kind: 'hook', reason: 'ds-bot/stopped' })
             break
+          }
+          if (firstInput && job?.completed && job.turn < entry.turn && !entry.opened && entry.info === undefined
+            && rt.chatOwners.get(id) === job.botId && rt.chatOf(job.botId) === id && !rt.taskOwners?.has(id)) {
+            entry.foregroundJobWake = true
           }
         } else if (isWakingWorkSource(source)) {
           stoppedSubagentParents.delete(id)
@@ -2880,7 +2928,7 @@ export function install(rt) {
           return { text, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}) }
         }
         const bare = info => info?.handoff === true && info.resume !== true
-        const opened = entry.opened === true
+        const opened = entry.opened === true || joinedJobReply
         if (entry.turn !== undefined && !bare(source)
           && (source?.kind === 'user' || source?.kind === REPLY_KIND || source?.kind === 'schedule' || source?.kind === SOURCE_KIND)) {
           entry.opened = true
@@ -3057,6 +3105,11 @@ export function install(rt) {
           }
           const own = rt.chatOwners.get(id)
           if (own !== undefined && !rt.taskOwners?.has(id)) {
+            if (entry.turn === undefined && source.kind === 'user' && !source.handoff && !source.coordWorkId && !source.work
+              && !isContextOnlySource(source) && (event.surfaceOp === undefined || event.surfaceOp === 'append')
+              && Number.isSafeInteger(event.seq) && rt.chatOf(own) === id) {
+              entry.pendingUser = { botId: own, seq: event.seq, turn: event.data.turn }
+            }
             entry.userInput = true
             if (Number.isInteger(entry.turn)) unmarkExchangeTurn(id, entry.turn)
             rt.userWrote(own)
@@ -3195,6 +3248,9 @@ export function install(rt) {
         entry.suppressedSubagent = false
         entry.suppressedToolJobs = false
         entry.hadUserMessage = false
+        entry.pendingUser = undefined
+        entry.inputStep = undefined
+        entry.foregroundJobWake = false
         entry.userInput = false
         entry.switched = false
         entry.overflowFailure = false

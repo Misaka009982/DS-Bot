@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { HISTORY_TIMEOUT_MS, LONG_HEAD, MESSAGE_INLINE_MAX, READ_LINE_MAX, SOURCE_KIND, TEXT_KEPT, TEXT_SHOW_MAX } from './constants.js'
+import { canSteerDirectReply, foregroundReplyMessage } from './extras/delegation-replies.js'
 import { headOf, textOf } from './text.js'
 import { parseLogicalAddress, roomMemberAddress, sameConversation } from './threads.js'
 import { visibleCharCount } from '../shared/text-count.js'
@@ -545,7 +546,10 @@ export function install(rt) {
           await rt.ensureCapabilities?.(targetSessionId)
           const agent = await resolveAgent(targetSessionId)
           if (shouldEnqueue?.(agent) === false) return exchangeId
-          if (steer) agent.steer(message, { idempotencyKey: idemKey })
+          const joinReply = !steer && role === 'reply' && book !== undefined && !merged
+            && canSteerDirectReply(rt, agent, source, pairRecords(bookPeer, toId).written.get(exchangeId))
+          if (joinReply) agent.steer(foregroundReplyMessage(message), { idempotencyKey: idemKey })
+          else if (steer) agent.steer(message, { idempotencyKey: idemKey })
           else agent.followup(message, { idempotencyKey: idemKey })
           enqueued = true
           rt.notePendingDelivery?.(targetSessionId, { exchangeId, transferId: resolvedTransferId, role, work, replyTo, ...(taskId ? { taskId } : {}) })

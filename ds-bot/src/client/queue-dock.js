@@ -173,12 +173,12 @@ export function QueueDockPresenter({
   }
   return h('div', { className, 'data-queue-dock': '' },
     h('div', { className: 'bt-queue-panel' },
-      replies.length > 0 && h('ul', { className: 'bt-queue-list' }, replies.map(({ self, sender, replyTo, ref }) =>
+      replies.length > 0 && h('ul', { className: 'bt-queue-list' }, replies.map(({ self, sender, replyTo, ref, target }) =>
         h('li', { key: replyTo },
           h('button', { type: 'button', className: 'bt-queue-head', title: t('Bot exchange'), onClick: () => actions.openExchange(self, sender.id) },
             h('span', { className: 'bt-queue-count' }, t('Reply from'), ' ', sender.name),
             ref && h('span', { className: 'bt-tag' }, `#${ref}`),
-            h('span', { className: 'bt-queue-status' }, t('Queued')))))),
+            h('span', { className: 'bt-queue-status' }, target === 'next-step' ? t('Steer') : t('Queued')))))),
       rowCount > 1 && h('button', { type: 'button', className: 'bt-queue-head', 'aria-controls': listId, 'aria-expanded': expanded, disabled: interactionActive, onClick: () => setCollapsed(value => !value) },
         h('span', { className: 'bt-queue-lead', 'aria-hidden': true }, h(QueueIcon)),
         h('span', { className: 'bt-queue-count' }, t('{n} queued messages', { n: rowCount })),
@@ -231,12 +231,14 @@ function queuedReplies(inbox, sessionId, byId) {
   const owner = byId?.[sessionId]
   if (!owner || currentPart(owner) !== sessionId) return EMPTY_QUEUE
   const replies = new Map()
-  for (const { source } of [...(inbox?.['next-step'] ?? []), ...(inbox?.['next-turn'] ?? [])]) {
-    if (!isForegroundReply(source, owner.id)) continue
-    const sender = byId[source.senderSessionId]
-    if (sender?.id !== source.senderSessionId) continue
-    const ref = /^W\d+$/.test(source.workRef) ? source.workRef : undefined
-    replies.set(source.replyTo, { self: owner.id, sender, replyTo: source.replyTo, ref })
+  for (const target of ['next-step', 'next-turn']) {
+    for (const { source } of inbox?.[target] ?? EMPTY_QUEUE) {
+      if (!isForegroundReply(source, owner.id) || replies.has(source.replyTo)) continue
+      const sender = byId[source.senderSessionId]
+      if (sender?.id !== source.senderSessionId) continue
+      const ref = /^W\d+$/.test(source.workRef) ? source.workRef : undefined
+      replies.set(source.replyTo, { self: owner.id, sender, replyTo: source.replyTo, ref, target })
+    }
   }
   return [...replies.values()]
 }

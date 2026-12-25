@@ -57,14 +57,19 @@ export function canJoinTurn(rt, db, work, agent) {
   const id = agent?.id ?? agent?.session?.id
   const live = rt.live?.get(id)
   if (agent?.status !== 'running' || !Number.isInteger(live?.turn) || live.turn < 0
-    || work.executionKind !== 'dsh' || !privateChatReady(rt, work, id)) return false
+    || !privateChatReady(rt, work, id)) return false
+  // 前台工作会跨换段复用，创建时的 executionKind 可能仍是上一个引擎。
   const capability = rt.localAgentCapability?.(work.botId)
-  if (capability?.isLocalAgent || capability?.supportsSteer === false) return false
+  if (capability?.supportsSteer === false) return false
   if (work.kind === 'foreground') {
+    const provider = agent.session?.requestHeader?.()?.config?.provider ?? agent.model?.current?.()?.provider
+    if (capability?.isLocalAgent) {
+      if (!provider || capability.route !== provider || capability.supportsSteer !== true) return false
+    } else if (rt.isLocalAgentRoute?.(provider) || (work.executionKind !== 'dsh' && capability?.supportsSteer !== true)) return false
     // 旧版直接回传不占前台投递，所属工作可以已经空闲或仍在等其他子任务。
     if (!['running', 'idle', 'waiting', 'queued'].includes(work.status)) return false
     const info = live.info
-    if (info === undefined) return live.userInput === true
+    if (info === undefined) return live.userInput === true || live.foregroundJobWake === true
     if (info.role === 'reply' && info.coordWorkId === undefined) {
       return isForegroundReply(info, work.botId) && matchesDirectReply(rt, db, work, info)
     }
@@ -83,7 +88,30 @@ export function canJoinTurn(rt, db, work, agent) {
     return !!goal?.id && !!goal.runId && !!goal.activation && rt.extraGoalView?.(bot)?.status === 'active'
       && info.goalId === goal.id && info.runId === goal.runId && info.activation === goal.activation
   }
-  return work.status === 'running' && isPrivateDelegation(work) && live.info?.coordWorkId === work.workId && !live.userInput
+  return work.executionKind === 'dsh' && !capability?.isLocalAgent && work.status === 'running'
+    && isPrivateDelegation(work) && live.info?.coordWorkId === work.workId && !live.userInput
+}
+
+// 旧版用 work 标识前台，turns.js 会把它当成其他任务的来信并在轮末补发。
+export function foregroundReplyMessage(message) {
+  const { source } = message
+  return source.work === undefined ? message : { ...message, source: { ...source, work: undefined } }
+}
+
+// 直传在入队并刷盘后才标记送达。这里仅凭本次已写入的双方记录核对，不能提前确认送达。
+export function canSteerDirectReply(rt, agent, source, record) {
+  const id = agent?.id ?? agent?.session?.id
+  const botId = rt.chatOwners?.get(id)
+  if (!isForegroundReply(source, botId) || source.coordWorkId !== undefined || typeof agent.steer !== 'function'
+    || record?.to !== botId || record.from !== source.senderSessionId || record.role !== 'reply'
+    || record.replyTo !== source.replyTo || record.audience === 'user'
+    || rt.wasFallbackYielded?.(id) || rt.readOnly?.() !== undefined) return false
+  const db = rt.existingCoordDb?.()
+  if (!db || db.readonly || db.isClosed?.()) return false
+  const work = db.getForegroundWork(botId)
+  if (!work || !canJoinTurn(rt, db, work, agent)) return false
+  if (rt.hasActiveSessionClaim?.(id) && !rt.hasActiveWorkClaim?.(work.workId, work.claimToken)) return false
+  return matchesDirectReply(rt, db, work, source, record)
 }
 
 function matchesOriginalDelivery(work, source) {
@@ -104,13 +132,13 @@ export function matchesQueuedBatch(db, work, source) {
     && rows.every(row => isDelegationResult(db, work, row))
 }
 
-export function matchesDirectReply(rt, db, work, source) {
+export function matchesDirectReply(rt, db, work, source, written) {
   if (source.coordClaimToken || source.coordDeliveryKey || source.coordThroughSeq !== undefined || source.coordExactSeq !== undefined
     || !source.exchangeId || source.exchangeId !== source.idempotencyKey) return false
   const child = db.getWork(source.replyTo)
   if (!isPrivateDelegation(child) || child.parentWorkId !== work.workId || child.botId !== source.senderSessionId
     || !TERMINAL_WORK_STATUSES.has(child.status)) return false
-  const record = rt.deliveredReplyOf?.(child.botId, work.botId, child.workId)
+  const record = written ?? rt.deliveredReplyOf?.(child.botId, work.botId, child.workId)
   return record?.id === source.exchangeId && !record.roomId && record.workRef === source.workRef
 }
 

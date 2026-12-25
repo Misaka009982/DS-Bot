@@ -7,11 +7,15 @@ import { after, test } from 'node:test'
 import { setTimeout as realDelay } from 'node:timers/promises'
 import { format } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
+import { LocalJobRegistry } from '@deepseek-ai/dsh-jobs-local'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import * as toolJobs from '@deepseek-ai/dsh-tool-jobs'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createRuntime } from '../index.js'
 import { SOURCE_KIND } from '../src/host/constants.js'
+import { answerSender } from '../src/host/turns.js'
 import { openCoordinationDb } from '../src/host/coordination-db.js'
 import { install as installLedger, bookFile, parseBook } from '../src/host/ledger.js'
 import weixin from '../src/host/im/platforms/weixin.js'
@@ -206,7 +210,7 @@ async function startHost(t, { home: existingHome, team, logs = new Map(), flushI
 }
 
 // Real DSH ReactLoopAgent rig for testing agent/pre-step deterministic ordering.
-async function createRealAgentRig(t, { streamHandler, team = makeTeam(), hasDshClock = false } = {}) {
+async function createRealAgentRig(t, { streamHandler, team = makeTeam(), hasDshClock = false, mainProvider = 'test' } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-durability-real-'))
   const workDir = join(home, 'workspace')
   mkdirSync(workDir, { recursive: true })
@@ -224,14 +228,14 @@ async function createRealAgentRig(t, { streamHandler, team = makeTeam(), hasDshC
     }
   }
 
-  root.llm.registerAdapter(['test'], new TestAdapter())
+  root.llm.registerAdapter(mainProvider === 'test' ? ['test'] : ['test', mainProvider], new TestAdapter())
   await mountAgentLoopTestHarness(root)
 
   const agents = new Map()
   let nextCreated = 0
   const registerSession = async (sid) => {
     const agent = await root.agentLoop.create(SessionId(sid), {
-      provider: 'test',
+      provider: sid === 'dm-a' ? mainProvider : 'test',
       model: 'mock',
       cwd: workDir,
     })
@@ -313,22 +317,27 @@ async function createRealAgentRig(t, { streamHandler, team = makeTeam(), hasDshC
   return { home, root, ctx, rt, agents, registerSession, tool }
 }
 
-async function createReplyRig(t) {
+async function createReplyRig(t, { mainProvider, writerGate } = {}) {
   const steps = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()]
   const calls = []
   const rig = await createRealAgentRig(t, {
+    mainProvider,
     async *streamHandler(options) {
       if (options.sessionId === 'dm-a') {
         const index = calls.length
         calls.push(options.messages.filter(m => m.role === 'user').map(m => textOf(m.content)).join('\n'))
         if (steps[index]) await steps[index].promise
         if (index < 2) {
+          const delegate = index === 0 && writerGate !== undefined
+          const name = delegate ? 'delegate_work' : 'list_bots'
+          const args = delegate ? { to: 'Writer', goal: '核对清单', request_id: 'check-list' } : {}
           yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-          yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: `check-${index}`, name: 'list_bots', arguments: '{}' } }
+          yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: `check-${index}`, name, arguments: JSON.stringify(args) } }
           yield { type: 'finish', reason: { kind: 'tool-calls' } }
           return
         }
       }
+      if (options.sessionId === 'dm-b' && writerGate) await writerGate.promise
       const text = options.sessionId === 'dm-b' ? 'WRITER_RESULT' : '已核对'
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'text-delta', index: 0, text }
@@ -338,6 +347,393 @@ async function createReplyRig(t) {
   })
   return { ...rig, steps, calls }
 }
+
+for (const staleCli of [false, true]) {
+  test(`${staleCli ? '本地 CLI 切回模型' : '普通模型'}调用 delegate_work 后默认当轮读取回执，用户排队输入留到下一轮`, async (t) => {
+    const writerGate = Promise.withResolvers()
+    const { rt, agents, steps, calls } = await createReplyRig(t, { writerGate })
+    const main = agents.get('dm-a')
+    const db = rt.coordDb
+    if (staleCli) {
+      const { workId } = rt.ensureForegroundWorkForBot('a')
+      db.rebindSession(workId, 'previous-cli', { executionKind: 'local_cli' })
+      db.rebindSession(workId, main.id)
+    }
+    assert.equal(rt.extraView().defaults.botReplyMode, 'steer')
+    const send = id => main.followup({ id, role: 'user', content: textBlock(id), source: { kind: 'user' } })
+    try {
+      send('START')
+      steps[0].resolve()
+      await settle(() => calls.length === 2)
+      assert.equal(db.getForegroundWork('a').executionKind, staleCli ? 'local_cli' : 'dsh')
+      assert.equal(rt.localAgentCapability('a').executionKind, 'dsh')
+      assert.doesNotMatch(calls[1], /WRITER_RESULT/)
+      send('QUEUED_USER')
+      writerGate.resolve()
+      await settle(() => [...main.inbox.nextStep, ...main.inbox.nextTurn].some(m => m.source?.role === 'reply'))
+      const receipt = main.inbox.nextStep.find(m => m.source?.role === 'reply')
+      assert.ok(receipt?.source.coordDeliveryKey)
+      assert.equal(receipt.source.coordWorkId, 'fg:a')
+      assert.deepEqual(main.inbox.nextTurn.map(m => m.id), ['QUEUED_USER'])
+      assert.equal(calls.length, 2)
+      steps[1].resolve()
+      await settle(() => calls.length === 3)
+      assert.equal(calls[2].split('WRITER_RESULT').length, 2)
+      assert.doesNotMatch(calls[2], /QUEUED_USER/)
+      assert.equal(rt.hasActiveSessionClaim(main.id), false)
+      assert.equal(db.listInbox('fg:a', { unreadOnly: true, includeNotes: false }).length, 0)
+      steps[2].resolve()
+      await main.whenIdle()
+      assert.equal(calls.length, 4)
+      assert.match(calls[3], /QUEUED_USER/)
+      const events = main.session.snapshotEvents()
+      assert.deepEqual(events.filter(e => e.type === 'tool/call').map(e => e.data.name), ['delegate_work', 'list_bots'])
+      assert.equal(events.filter(e => e.type === 'turn/start').length, 2)
+      assert.equal(events.filter(e => e.type === 'user/message' && e.data.source?.coordDeliveryKey === receipt.source.coordDeliveryKey).length, 1)
+    } finally {
+      writerGate.resolve()
+      for (const step of steps) step.resolve()
+    }
+  })
+}
+
+test('普通模型被本私聊的后台工具唤起后，连续两份回执当轮各读一次，排队的用户消息留到下一轮', async (t) => {
+  const done = Promise.withResolvers()
+  const steps = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()]
+  const calls = []
+  const { root, rt, agents } = await createRealAgentRig(t, {
+    async *streamHandler(options) {
+      const index = calls.length
+      calls.push(options.messages.filter(m => m.role === 'user').map(m => textOf(m.content)).join('\n'))
+      // 首轮启动后台工具并结束。后续请求由 DSH 的完成通知唤起。
+      if (steps[index - 2]) await steps[index - 2].promise
+      if (index === 0 || index === 2 || index === 3) {
+        const name = index === 0 ? 'start_check' : 'list_bots'
+        const id = `check-${index}`
+        yield { type: 'block-start', index: 0, blockType: 'tool-call', id, name }
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: '{}' } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: '已记录' }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: '已记录' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  })
+  const main = agents.get('dm-a')
+  await root.plugin(LocalJobRegistry)
+  await root.plugin(toolJobs, { completionDelivery: 'wakeup' })
+  await new Promise(resolve => root.inject(['jobs'], resolve))
+  root.tools.register(defineTool({
+    name: 'start_check', description: '启动后台核对', parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, value) => textBlock(value) },
+    execute: async (_args, exec) => root.jobs.start({
+      owner: exec.agent.id, kind: 'bash', label: '核对', toolCall: { callId: 'check-0', rootCallId: 'check-0' },
+      run: () => ({ done: done.promise, cancel: () => done.resolve({ status: 'killed' }) }),
+    }),
+  }))
+  const send = id => main.followup({ id, role: 'user', content: textBlock(id), source: { kind: 'user' } })
+  try {
+    send('START')
+    await main.whenIdle()
+    assert.equal(calls.length, 2)
+    const registered = main.session.snapshotEvents().find(e => e.type === 'job/registered' && e.data.owner === main.id)
+    assert.ok(registered?.data.jobId)
+    done.resolve({ status: 'completed', result: 'CHECK_DONE' })
+    await settle(() => calls.length === 3)
+    const wake = main.session.snapshotEvents()
+    const settled = wake.find(e => e.type === 'job/settled' && e.data.jobId === registered.data.jobId)
+    assert.equal(settled?.data.status, 'completed')
+    assert.ok(wake.some(e => e.seq > settled.seq && e.type === 'user/message' && e.data.source?.kind === 'tool-jobs'))
+    const turn = rt.live.get(main.id).turn
+    assert.equal(rt.live.get(main.id).userInput, false)
+    send('QUEUED_USER')
+    for (const [index, sender, name] of [[0, 'b', 'Writer'], [1, 'c', 'Reviewer']]) {
+      const workId = `w_job_${sender}`
+      rt.openWork(workId, { from: 'a', to: sender, fromPart: main.id, toSession: `dm-${sender}` })
+      rt.closeWork(workId, name, `RESULT_${sender}`)
+      await rt.kickScheduler()
+      assert.equal(main.inbox.nextStep.find(m => m.source?.role === 'reply')?.source.replyTo, workId)
+      assert.deepEqual(main.inbox.nextTurn.map(m => m.id), ['QUEUED_USER'])
+      steps[index].resolve()
+      await settle(() => calls.length === 4 + index)
+      assert.equal(calls.at(-1).split(`RESULT_${sender}`).length, 2)
+      assert.doesNotMatch(calls.at(-1), /QUEUED_USER/)
+      assert.equal(rt.live.get(main.id).turn, turn)
+      assert.equal(rt.live.get(main.id).info, undefined)
+      assert.equal(rt.live.get(main.id).userInput, false)
+      assert.equal(rt.hasActiveSessionClaim(main.id), false)
+    }
+    steps[2].resolve()
+    await main.whenIdle()
+    assert.equal(calls.length, 6)
+    assert.match(calls[5], /QUEUED_USER/)
+    const events = main.session.snapshotEvents()
+    assert.equal(events.filter(e => e.type === 'turn/start').length, 3)
+    assert.deepEqual(events.filter(e => e.type === 'user/message' && e.data.source?.role === 'reply').map(e => e.data.source.replyTo), ['w_job_b', 'w_job_c'])
+  } finally {
+    done.resolve({ status: 'killed' })
+    for (const step of steps) step.resolve()
+  }
+})
+
+for (const beforeStart of [true, false]) {
+  test(`普通私聊在开轮${beforeStart ? '前' : '后'}写入用户消息，回执只在对应轮次插话`, async (t) => {
+    const { rt, emit, makeAgent } = await startHost(t, { team: makeTeam() })
+    const main = makeAgent('dm-a')
+    main.status = 'running'
+    const start = () => emit(main.id, 'turn/start', { turn: 1 })
+    if (!beforeStart) start()
+    emit(main.id, 'user/message', { id: 'start', source: { kind: 'user' }, content: textBlock('开始') })
+    if (beforeStart) start()
+    emit(main.id, 'step/start', { turn: 1, step: 1 })
+    rt.openWork('w_private', { from: 'a', to: 'b', toSession: 'dm-b' })
+    rt.closeWork('w_private', 'Writer', 'PRIVATE_RESULT')
+    await rt.kickScheduler()
+    const receipt = main.inbox.nextStep.shift()
+    assert.equal(receipt?.source.replyTo, 'w_private')
+    assert.equal(main.inbox.nextTurn.length, 0)
+    emit(main.id, 'step/end', { turn: 1, step: 1 })
+    emit(main.id, 'step/start', { turn: 1, step: 2 })
+    emit(main.id, 'user/message', receipt)
+    assert.equal(rt.live.get(main.id).info, undefined)
+    assert.equal(rt.hasActiveSessionClaim(main.id), false)
+    assert.deepEqual(rt.coordDb.listInbox('fg:a', { unreadOnly: true }), [])
+    emit(main.id, 'step/end', { turn: 1, step: 2 })
+    emit(main.id, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    emit(main.id, 'turn/start', { turn: 2 })
+    emit(main.id, 'step/start', { turn: 2, step: 1 })
+    emit(main.id, 'user/message', { source: { kind: 'schedule' }, content: textBlock('提醒') })
+    rt.openWork('w_later', { from: 'a', to: 'c', toSession: 'dm-c' })
+    rt.closeWork('w_later', 'Reviewer', 'LATER_RESULT')
+    await rt.kickScheduler()
+    assert.equal(main.inbox.nextStep.length, 0)
+    assert.equal(main.inbox.nextTurn[0]?.source.replyTo, 'w_later')
+  })
+}
+
+test('旧轮次或未紧邻开轮的用户消息不能让其他轮次提前读入回执', async (t) => {
+  const { rt, emit, makeAgent } = await startHost(t, { team: makeTeam() })
+  const main = makeAgent('dm-a')
+  main.status = 'running'
+  emit(main.id, 'user/message', { turn: 1, source: { kind: 'user' }, content: textBlock('旧消息') })
+  emit(main.id, 'turn/start', { turn: 2 })
+  assert.equal(rt.live.get(main.id).userInput, false)
+  emit(main.id, 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  emit(main.id, 'user/message', { source: { kind: 'user' }, content: textBlock('较早的私聊') })
+  emit(main.id, 'user/message', { source: { kind: 'schedule' }, content: textBlock('提醒') })
+  emit(main.id, 'turn/start', { turn: 3 })
+  rt.openWork('w_stale', { from: 'a', to: 'b', toSession: 'dm-b' })
+  rt.closeWork('w_stale', 'Writer', 'STALE_RESULT')
+  await rt.kickScheduler()
+  assert.equal(main.inbox.nextStep.length, 0)
+  assert.equal(main.inbox.nextTurn[0]?.source.replyTo, 'w_stale')
+})
+
+test('工具完成通知与排队回执同批开启新轮时，协作投递保留到轮末', async (t) => {
+  const { rt, emit, makeAgent } = await startHost(t, { team: makeTeam() })
+  const main = makeAgent('dm-a')
+  main.status = 'running'
+  await rt.extraSettings('extra-defaults-set', { botReplyMode: 'queue' })
+  emit(main.id, 'turn/start', { turn: 1 })
+  emit(main.id, 'user/message', { source: { kind: 'user' }, content: textBlock('开始') })
+  emit(main.id, 'tool/call', { callId: 'check', name: 'start_check' })
+  emit(main.id, 'job/registered', { owner: main.id, jobId: 'job-1', toolCall: { callId: 'check' } })
+  emit(main.id, 'tool/result', { callId: 'check' })
+  emit(main.id, 'user/message', { source: { kind: 'tool-jobs', progress: true }, content: textBlock('background job job-1 is still running') })
+  rt.openWork('w_batch', { from: 'a', to: 'b', toSession: 'dm-b' })
+  rt.closeWork('w_batch', 'Writer', 'BATCH_RESULT')
+  await rt.kickScheduler()
+  assert.equal(main.inbox.nextTurn[0]?.source.replyTo, 'w_batch')
+  emit(main.id, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  emit(main.id, 'job/settled', { jobId: 'job-1', status: 'completed' })
+  emit(main.id, 'turn/start', { turn: 2 })
+  emit(main.id, 'step/start', { turn: 2, step: 1 })
+  emit(main.id, 'user/message', { source: { kind: 'bot-memory', form: 'snapshot' }, content: textBlock('记忆快照') })
+  const notice = { source: { kind: 'tool-jobs' }, content: textBlock('background job job-1 finished') }
+  emit(main.id, 'user/message', notice)
+  assert.equal(rt.live.get(main.id).foregroundJobWake, true)
+  const receipt = main.inbox.nextTurn.shift()
+  emit(main.id, 'user/message', receipt)
+  assert.equal(rt.live.get(main.id).info?.coordDeliveryKey, receipt.source.coordDeliveryKey)
+  assert.equal(rt.hasActiveSessionClaim(main.id), true)
+  emit(main.id, 'step/end', { turn: 2, step: 1 })
+  emit(main.id, 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  await rt.kickScheduler()
+  assert.equal(rt.hasActiveSessionClaim(main.id), false)
+  assert.deepEqual(rt.coordDb.listInbox('fg:a', { unreadOnly: true }), [])
+  emit(main.id, 'turn/start', { turn: 3 })
+  emit(main.id, 'step/start', { turn: 3, step: 1 })
+  emit(main.id, 'user/message', notice)
+  assert.equal(rt.live.get(main.id).foregroundJobWake, false)
+})
+
+for (const kind of ['schedule', 'request']) {
+  test(`后台工具通知与${kind === 'schedule' ? '定时提醒' : '独立委派'}同时开轮，不提前读取私聊回执`, async (t) => {
+    const { rt, emit, makeAgent } = await startHost(t, { team: makeTeam() })
+    const main = makeAgent('dm-a')
+    main.status = 'running'
+    emit(main.id, 'turn/start', { turn: 1 })
+    emit(main.id, 'step/start', { turn: 1, step: 1 })
+    emit(main.id, 'user/message', { source: { kind: 'user' }, content: textBlock('开始') })
+    rt.openWork('w_private', { from: 'a', to: 'b', fromPart: main.id, toSession: 'dm-b' })
+    emit(main.id, 'tool/call', { callId: 'check', name: 'start_check' })
+    emit(main.id, 'job/registered', { owner: main.id, jobId: 'job-1', toolCall: { callId: 'check' } })
+    emit(main.id, 'tool/result', { callId: 'check' })
+    emit(main.id, 'step/end', { turn: 1, step: 1 })
+    emit(main.id, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    emit(main.id, 'job/settled', { jobId: 'job-1', status: 'completed' })
+    emit(main.id, 'turn/start', { turn: 2 })
+    emit(main.id, 'step/start', { turn: 2, step: 1 })
+    emit(main.id, 'user/message', { source: { kind: 'tool-jobs', jobId: 'job-1' }, content: textBlock('核对完毕') })
+    assert.equal(rt.live.get(main.id).foregroundJobWake, true)
+    const source = kind === 'schedule' ? { kind } : { kind: SOURCE_KIND, role: 'request', exchangeId: 'other', senderSessionId: 'c' }
+    emit(main.id, 'user/message', { source, content: textBlock('另一项工作') })
+    if (kind === 'request') assert.equal(rt.live.get(main.id).info?.exchangeId, 'other')
+    rt.closeWork('w_private', 'Writer', 'PRIVATE_RESULT')
+    await rt.kickScheduler()
+    assert.equal(main.inbox.nextStep.length, 0)
+    assert.equal(main.inbox.nextTurn[0]?.source.replyTo, 'w_private')
+  })
+}
+
+test('没有本私聊启动记录的工具通知不能让委派回执插话', async (t) => {
+  const { rt, agents, steps, calls } = await createReplyRig(t)
+  const main = agents.get('dm-a')
+  try {
+    main.followup({ id: 'job', role: 'user', source: { kind: 'tool-jobs', form: 'notice' }, content: textBlock('background job missing finished') })
+    await settle(() => calls.length === 1)
+    rt.openWork('w_unknown', { from: 'a', to: 'b', toSession: 'dm-b' })
+    rt.closeWork('w_unknown', 'Writer', 'UNKNOWN_RESULT')
+    await rt.kickScheduler()
+    assert.equal(main.inbox.nextTurn[0]?.source.replyTo, 'w_unknown')
+    steps[0].resolve()
+    steps[1].resolve()
+    await settle(() => calls.length === 3)
+    assert.doesNotMatch(calls[2], /UNKNOWN_RESULT/)
+    steps[2].resolve()
+    await main.whenIdle()
+    assert.equal(calls[3].split('UNKNOWN_RESULT').length, 2)
+  } finally {
+    for (const step of steps) step.resolve()
+  }
+})
+
+for (const [provider, configured, steer] of [
+  ['local-codex-cli', 'local-codex-cli', true],
+  ['local-claude-code', 'local-claude-code', true],
+  ['local-gemini-cli', 'local-gemini-cli', false],
+  ['local-gemini-cli', 'local-codex-cli', false],
+  ['test', 'local-claude-code', false],
+]) {
+  test(`私聊回执按当前引擎选择${steer ? '插话' : '排队'}（会话 ${provider}，配置 ${configured}）`, async (t) => {
+    const { rt, agents, tool, steps, calls } = await createReplyRig(t, { mainProvider: provider })
+    const main = agents.get('dm-a')
+    // 测试适配器负责模拟模型请求，本地引擎能力仍由插件按真实配置计算。
+    const available = rt.isLocalAgentAvailable
+    rt.isLocalAgentAvailable = route => route === provider || route === configured || available(route)
+    const bot = rt.botOf('a')
+    const model = `${provider}/mock`
+    Object.assign(bot, { model, appliedModel: model })
+    try {
+      main.followup({ id: 'start', role: 'user', content: textBlock('开始'), source: { kind: 'user' } })
+      await settle(() => calls.length === 1)
+      assert.equal(main.model.current().provider, provider)
+      // 请求发出后切换配置，模拟新引擎尚未接手当前会话的窗口。
+      bot.model = `${configured}/mock`
+      assert.equal(rt.localAgentCapability('a').route, configured)
+      await tool('delegate_work', { to: 'Writer', goal: '核对清单' }, main.id)
+      await settle(() => [...main.inbox.nextStep, ...main.inbox.nextTurn].some(m => m.source?.role === 'reply'))
+      const receipt = (steer ? main.inbox.nextStep : main.inbox.nextTurn).find(m => m.source?.role === 'reply')
+      assert.ok(receipt?.source.coordDeliveryKey)
+      // 恢复原配置后由同一会话继续跑，已排队的结果也应按当前能力重新判断。
+      bot.model = model
+      const join = provider !== 'local-gemini-cli'
+      steps[0].resolve()
+      await settle(() => calls.length === 2)
+      assert.equal(calls[1].includes('WRITER_RESULT'), join)
+      steps[1].resolve()
+      steps[2].resolve()
+      await main.whenIdle()
+      assert.equal(calls.length, join ? 3 : 4)
+      assert.equal(calls.at(-1).split('WRITER_RESULT').length, 2)
+      const events = main.session.snapshotEvents()
+      assert.equal(events.filter(e => e.type === 'turn/start').length, join ? 1 : 2)
+      assert.equal(events.filter(e => e.type === 'user/message' && e.data.source?.coordDeliveryKey === receipt.source.coordDeliveryKey).length, 1)
+    } finally {
+      bot.model = model
+      rt.isLocalAgentAvailable = available
+      for (const step of steps) step.resolve()
+    }
+  })
+}
+
+test('等待会话就绪期间从不支持插话的引擎切回当前模型，按入队时的能力投递', async (t) => {
+  const { rt, agents, steps, calls } = await createReplyRig(t)
+  const main = agents.get('dm-a')
+  const bot = rt.botOf('a')
+  const model = bot.model
+  const ensure = rt.ensureCapabilities
+  try {
+    main.followup({ id: 'start', role: 'user', content: textBlock('开始'), source: { kind: 'user' } })
+    await settle(() => calls.length === 1)
+    rt.openWork('w_switch', { from: 'a', to: 'b', fromPart: main.id, toSession: 'dm-b' })
+    bot.model = 'local-gemini-cli/mock'
+    assert.equal(rt.localAgentCapability('a').supportsSteer, false)
+    rt.ensureCapabilities = async (id, options) => {
+      if (id === main.id && rt.hasActiveSessionClaim(id)) bot.model = model
+      return ensure(id, options)
+    }
+    rt.closeWork('w_switch', 'Writer', 'SWITCH_RESULT')
+    await rt.kickScheduler()
+    assert.equal(rt.localAgentCapability('a').supportsSteer, true)
+    assert.equal(main.inbox.nextStep[0]?.source.replyTo, 'w_switch')
+    assert.equal(main.inbox.nextTurn.length, 0)
+    steps[0].resolve()
+    await settle(() => calls.length === 2)
+    assert.equal(calls[1].split('SWITCH_RESULT').length, 2)
+    steps[1].resolve()
+    steps[2].resolve()
+    await main.whenIdle()
+    assert.equal(calls.length, 3)
+  } finally {
+    bot.model = model
+    rt.ensureCapabilities = ensure
+    for (const step of steps) step.resolve()
+  }
+})
+
+test('旧委派直接回传在到达时插话，主 Bot 下一步只收到一次，轮末不再补发', async (t) => {
+  const { rt, agents, steps, calls } = await createReplyRig(t)
+  const main = agents.get('dm-a')
+  try {
+    main.followup({ id: 'start', role: 'user', content: textBlock('开始'), source: { kind: 'user' } })
+    await settle(() => calls.length === 1)
+    rt.openWork('w_direct', { from: 'a', to: 'b', fromPart: main.id, toSession: 'dm-b' })
+    const asker = rt.workAsker('w_direct')
+    assert.equal(answerSender(rt, 'dm-b', asker, 'DIRECT_RESULT'), true)
+    await settle(() => rt.deliveredReplyOf('b', 'a', 'w_direct') !== undefined)
+    const record = rt.deliveredReplyOf('b', 'a', 'w_direct')
+    assert.equal(main.inbox.nextStep[0]?.source.exchangeId, record.id)
+    assert.equal(main.inbox.nextTurn.length, 0)
+    assert.equal(answerSender(rt, 'dm-b', asker, 'DIRECT_RESULT'), false)
+    assert.equal(calls.length, 1)
+    steps[0].resolve()
+    await settle(() => calls.length === 2)
+    assert.equal(calls[1].split('DIRECT_RESULT').length, 2)
+    assert.deepEqual(rt.live.get(main.id).later, [])
+    steps[1].resolve()
+    steps[2].resolve()
+    await main.whenIdle()
+    const events = main.session.snapshotEvents()
+    assert.equal(events.filter(e => e.type === 'turn/start').length, 1)
+    assert.equal(events.filter(e => e.type === 'user/message' && e.data.source?.replyTo === 'w_direct').length, 1)
+    assert.equal(rt.unreadOf(main.id).length, 0)
+  } finally {
+    for (const step of steps) step.resolve()
+  }
+})
 
 test('选择排队后，私聊委派回执等当前轮结束才进入模型，且只写入一次', async (t) => {
   const { rt, agents, tool, steps, calls } = await createReplyRig(t)
@@ -589,12 +985,13 @@ test('直接回传的前台结果必须匹配双方记录，读入后保留附�
   const work = rt.closeWork('w_direct', 'Writer', '已完成', { deliverDirect: true })
   assert.equal(work, 'fg:a')
   const file = { attachmentId: 'att-direct', name: 'report.txt', mediaType: 'text/plain' }
-  await rt.deliver({ fromId: 'b', toId: 'a', role: 'reply', work, replyTo: 'w_direct', text: '已完成', files: [file] })
-  const [queued] = main.inbox.nextTurn
-  const unrelated = { ...queued, id: 'other', source: { ...queued.source, exchangeId: 'other', idempotencyKey: 'other' } }
-  main.inbox.nextTurn.unshift(unrelated)
   const bot = rt.botOf('a')
   bot.failures = { [main.id]: { turn: -1, code: 'NETWORK' } }
+  await rt.deliver({ fromId: 'b', toId: 'a', role: 'reply', work, replyTo: 'w_direct', text: '已完成', files: [file] })
+  const [queued] = main.inbox.nextTurn
+  assert.equal(queued.source.replyTo, 'w_direct')
+  const unrelated = { ...queued, id: 'other', source: { ...queued.source, exchangeId: 'other', idempotencyKey: 'other' } }
+  main.inbox.nextTurn.unshift(unrelated)
   assert.deepEqual(await nextReplyStep(ctx, main), [])
   bot.failures[main.id].turn = 1
   const notice = { id: 'job', role: 'user', content: textBlock('任务已完成'), source: { kind: 'tool-jobs' } }
@@ -621,9 +1018,10 @@ test('分派方处理协作回执时仍能读到直接回传，保留当前投�
   emit(main.id, 'turn/start', { turn: 1 })
   emit(main.id, 'user/message', first)
   const work = rt.closeWork('w_second', 'Reviewer', '第二份', { deliverDirect: true })
+  await rt.extraSettings('extra-defaults-set', { botReplyMode: 'queue' })
   await rt.deliver({ fromId: 'c', toId: 'a', role: 'reply', work, replyTo: 'w_second', text: '第二份' })
   const [second] = main.inbox.nextTurn
-  await rt.extraSettings('extra-defaults-set', { botReplyMode: 'queue' })
+  assert.equal(second.source.replyTo, 'w_second')
   assert.deepEqual(await nextReplyStep(ctx, main), [])
   assert.deepEqual(main.inbox.nextTurn, [second])
   await rt.extraSettings('extra-defaults-set', { botReplyMode: 'steer' })

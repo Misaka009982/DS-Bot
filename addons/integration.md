@@ -55,16 +55,18 @@
 | `addons/` | 固定版本、接入检查、打包与用户验收文档 |
 | `.github/workflows/release-addons.yml` | 原版／增补独立验证，npm pack 后上传 Releases |
 
-现有源码的变更集中在 `manifest.json` 的 42 个固定接入文件（118 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
+现有源码的变更集中在 `manifest.json` 的 45 个固定接入文件（139 个唯一锚点）。已移除上游退役的 `client/bot-tasks.js` 接入，额外目录授权继续保留，群聊 API 沿用上游实现。增补路由通过 `extras/index.js` 注册到 `registerChannelRoutes`，`channel.js` 不再维护第二条增补分发路径。`rt-types.d.ts` 由云端 AST 扫描生成后提交，固定依赖和架构检查基线不放宽。测试和发布门禁另行列出。不能只复制 `extras/` 而遗漏这些接入点。
 
 ## 原文件接入点
 
 | 文件 | 必要接入 |
 | --- | --- |
 | `ds-bot/index.js` | 安装一个 `extras` 模块，保留上游模块顺序 |
-| `host/turns.js` | `turn/user-message` 转交宿主写入的消息 ID。结算后通知私聊目标，停止入口冻结后续续跑。阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery。保留上游事件轮次和空值处理 |
+| `host/turns.js` | `turn/user-message` 转交宿主写入的消息 ID。用户消息先写入时，只认紧邻的同一私聊开轮事件。按会话、工具调用和任务编号匹配 `job/registered`、`job/settled` 与 `tool-jobs`。进度通知保留记录，完成通知只消费一次。`step/start` 区分同批开轮的排队回执和后续插话。结算后通知私聊目标，停止入口冻结后续续跑。阻塞绑定失败会话／轮次／事件，新成功核对开始时的阻塞后清理并记录 recovery。保留上游事件轮次和空值处理 |
 | `host/channel.js` | 增补状态、端点分发、已认证调用上下文、传递 send.mode；`set-prefs.memoryModel` 原子校验模型与档位，沿用请求顺序保护；附件通过 `extraConfirmSend` 复用上游最终落盘及换段检查 |
-| `host/dsh-adapter.js` | 选择「插话」时，私聊前台回执通过 `steer` 进入用户轮次或当前有效的私聊目标续跑轮次，写入 `user/message` 后释放本次投递。目标续跑需核对 `goalId`、`activation`、`runId` 和 `extraGoalView` 的启用状态。处理协作消息的轮次经 `agent/pre-step` 读取同一工作的后续结果，逐条确认。后续步骤还会复查 `next-turn` 中可核实的前台回执，包含自动换段后转交到新段的消息。仅在 `user/message` 写入后按当前会话、消息 ID 和投递编号移除原件。回归见 `ds-bot/test/delivery-durability.test.js`。巡检对唯一未读委派调用 `redriveInbox`。私聊漏结算时，从原投递所在轮次核实正文，再由上游 `reconcileDeliveryStatus({ autoSettle: true })` 统一结算、释放投递并唤醒上级。保存长回复附件前核实来源，事务中复核任务和会话状态。插件残留运行状态时，须由空闲 Agent 的 `turnBoundaryOf` 确认该轮已关闭，结算后仅清理对应轮次。回归见 `ds-bot/test/answer-work-resume-2947.test.js` 和 `ds-bot/test/stranded-running-settle-3783.test.js` |
+| `host/dsh-adapter.js` | 选择「插话」时，私聊前台回执通过 `steer` 进入用户轮次、同一私聊的后台工具完成后单独唤起的轮次或当前有效的私聊目标续跑轮次，写入 `user/message` 后释放本次投递。入队时按当前引擎能力判断能否插话，避免前台任务残留的 `executionKind` 或会话激活前的能力影响回执。目标续跑需核对 `goalId`、`activation`、`runId` 和 `extraGoalView` 的启用状态。处理协作消息的轮次经 `agent/pre-step` 读取同一工作的后续结果，逐条确认。后续步骤还会复查 `next-turn` 中可核实的前台回执，包含自动换段后转交到新段的消息。仅在 `user/message` 写入后按当前会话、消息 ID 和投递编号移除原件。回归见 `ds-bot/test/delivery-durability.test.js`。巡检对唯一未读委派调用 `redriveInbox`。私聊漏结算时，从原投递所在轮次核实正文，再由上游 `reconcileDeliveryStatus({ autoSettle: true })` 统一结算、释放投递并唤醒上级。保存长回复附件前核实来源，事务中复核任务和会话状态。插件残留运行状态时，须由空闲 Agent 的 `turnBoundaryOf` 确认该轮已关闭，结算后仅清理对应轮次。回归见 `ds-bot/test/answer-work-resume-2947.test.js` 和 `ds-bot/test/stranded-running-settle-3783.test.js` |
+| `host/delivery.js` | 旧任务直接回传在入队前核对已写入的双方交流记录、父子任务和前台会话，再按 `canJoinTurn` 选择插话或排队。插话时移除已核实的旧前台 `work` 标记，避免轮末再次补发。送达标记仍在会话刷盘后写入 |
+| `host/local-agents/adapter.js` | 委派回执不能充当等待中的工具答复。仅有回执时保留 CLI 交付位置，待工具取得答复后一起处理。Codex CLI 和 Claude Code 沿用各自的插话和防丢消息处理，ACP 引擎仍排队 |
 | `host/memory.js` | `botShot` 统一接入可选记忆模型；独立配置默认省略 `reasoningEffort`，显式档位经校验后发送，失败不落回其他模型 |
 | `host/session-pool.js` | 接管前检查新版 Registry 的公开 `turnBoundaryOf` 能力；旧 SDK 的模型选择由 SessionController 持有，沿用既有原生 fallback，不接管其 Agent 或安装新版钩子，不复制旧版模型路由实现 |
 | `host/extra-folders.js` | 安装额外目录会话授权模块，在已有 `tools/execute` 入口同步有效目录；根据宿主公开能力更新提示词，保留旧文件工具审批路径，不代答 Shell 的全权限提权 |
@@ -84,7 +86,7 @@
 | `client/team-core/actions.js` | 设置、目标、后台任务读取及固定的用户终端清理端点；换段使用上游 `newPart`，删除 `extraNewSession` 客户端动作，`team-actions.js` 保留上游兼容导出 |
 | `client/index.js`、`client/team-core/pull.js` | 原生 `toolFace` 注入公开 ChatSnapshot 的连续工具分组源。插件和桌面通过共享 `LIVE_ROSTER_FIELDS` 合并增补实时授权。`index.js` 在 `onHydrated` 更新预取队列，按 `retainedBy.mainView` 调整顺序，随团队轮询清理。活动 dsh-skins 接管背景时暂停 Bot 背景绘制、释放宿主令牌覆盖，观察热切换和无事件卸载以恢复上游主题 |
 | `client/header.js`、`client/styles.js` | DSH 插件通过 `client/index.js` 的 `showCleanHistory` 启用头像旁的历史按钮。私聊 `parts` 或群聊 `ownParts` 的上一段属于 `cleanParts` 时，点击才在 `Dialog` 内挂载 `EarlierParts`。弹窗独立滚动，`client/cells.js` 仅在内联模式追加当前段分隔线。保留 `TriggerCell` 的交接包路径和独立桌面原有接线 |
-| `client/queue-dock.js` | 在当前私聊的原有队列中显示 `next-step` 和 `next-turn` 的只读委派回执。按 `replyTo` 去重，点击通过 `openExchange` 打开双方记录。用户消息独立计数和操作，群聊仍使用宿主投影 |
+| `client/queue-dock.js` | 在当前私聊按实际位置显示只读委派回执，`next-step` 显示「插话」，`next-turn` 显示「排队中」。按 `replyTo` 去重，优先显示「插话」，点击通过 `openExchange` 打开双方记录。用户消息独立计数和操作，群聊仍使用宿主投影 |
 | `client/cells.js` | 复用增补工具摘要和纯文本消息组件。原生工具节点按连续段只保留一个摘要，历史 ChatRows 合并连续工具行，保留上游原位审批与 `wait_for_script` 卡片，详情格式见 [tool-display.md](tool-display.md) |
 | `app/ui/src/chat-transcript.js`、`app/vite.config.js` | 群聊读取增强页、合并刷新，未知旧接口才回退；增补步骤／脱敏页保持完整读取，上游普通群聊仍用增量刷新。私聊保留上游 Session 分页与订阅；增补子目录的 UI primitives 按实际路径映射到桌面实现，保留上游设置懒加载 |
 | `app/ui/src/myers-diff.js` | 保留上游公开算法导出，统一转到共享目录；模块边界清单只登记增补公共入口及共享算法，内部组件继续禁止直连 |
@@ -106,7 +108,7 @@ PTY 与工作区已注册有限端点，只有公开服务存在时声明相应�
 
 团队默认通过 `extra-defaults-set` 串行保存到 `state.extras.defaults`。`autoArchive` 和 `botReplyMode` 可分别更新，回包为 `extras.defaults: { schema: 1, autoArchive, botReplyMode }`。`botReplyMode` 仅接受 `steer`（默认）或 `queue`，不能单独给某个 Bot 设置。全局和 Bot 的旧 `messageMode` 不再参与发送或目标判断，也不回传。两个设置端点写入该字段均返回 `bot/invalid`。保存时清理对应废弃字段，失败回退原值，读取不写入存储。
 
-`canJoinTurn` 在协作调度和后续 `agent/pre-step` 都检查团队设置。`queue` 关闭私聊回执的当轮插入，包括已排队的直接回传和处理首份回执时后到的结果。切回 `steer` 后重新核对未读回执。已交给宿主当前轮的消息照常确认，执行方的漏结算恢复不受设置影响。
+`canJoinTurn` 在协作调度、直接回传和后续 `agent/pre-step` 都检查团队设置。`queue` 关闭私聊回执的当轮插入，包括已排队的直接回传和处理首份回执时后到的结果。切回 `steer` 后重新核对未读回执。已交给宿主当前轮的消息照常确认，执行方的漏结算恢复不受设置影响。
 
 用户消息采用上游 `prefs.runningEnter`／宿主 `ui-conversation.busyEnter` 和输入框传入的 mode，不保留发送包装或异步模式上下文。当前私聊只提前读取核实过的前台委派回执，保留前台与隐藏委派隔离、旧任务只读、群聊和定时输入规则。
 

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { LlmAdapter, LlmError, isContextWindowExceededError, isQuotaExceededError, resolveImageAttachmentAccess, resolveRetryPolicy, textOnlyImageText } from '@deepseek-ai/dsh-llm'
+import { SOURCE_KIND } from '../constants.js'
 import { assistantAnsweredMessages, formatOffloadedImageBlock } from '../images.js'
 import { isClockSource, isContextOnlyMessage, isSnapshotContextSource } from '../context-messages.js'
 import { buildCompactDigest, buildReplayPack } from '../context-pack.js'
@@ -55,6 +56,7 @@ const CALL_BATCH_WINDOW_MS = 8
 const MEMORY_CONTEXT_KINDS = new Set([OWN_MEMORY_SOURCE, GROUP_MEMORY_SOURCE, MEMORY_UPDATE_SOURCE, MEMORY_RECALL_SOURCE])
 const isDshOnlyContext = kind => kind === 'skill-catalog' || kind === 'runtime-context'
 const keepCliMessage = message => !isDshOnlyContext(message.source?.kind)
+const isBotReply = message => message.source?.kind === SOURCE_KIND && message.source.role === 'reply'
 // A local CLI may have already performed actions before its request fails.
 const LOCAL_RETRY_POLICY = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'local-agent')
 const APPROVE_TOOL = 'approve_agent_action'
@@ -1834,20 +1836,25 @@ export class LocalAgentAdapter extends LlmAdapter {
       const text = textOf(message.content) || (message.isError ? 'the call failed' : '')
       settled.push({ name: orphaned.name, text, isError: message.isError === true })
     }
+    const users = delta.filter(message => message.role === 'user' && !isContextOnlyMessage(message))
+    // 只有回执时，CLI 仍在等工具答复。结束本次请求但不推进交付位置，下次连同答复一起处理。
+    if (live.state === 'suspended' && live.pending.size > 0 && settled.length === 0 && users.length > 0 && users.every(isBotReply)) {
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
     // Time snapshots, memory context messages, and silent Bot notices
     // are context, not input: keep the latest snapshot per source, fold them into the
     // next real prompt or settled continuation, never start a standalone CLI turn on
     // their own, and never hijack an open ask_user / bridged MCP call.
     const contextMessages = delta.filter(isContextOnlyMessage)
     if (!fresh && contextMessages.length > 0) stagePendingContext(live, contextMessages)
-    const users = delta.filter(message => message.role === 'user' && !isContextOnlyMessage(message))
     // The first open bridged call that is not an approval may take the user's
     // next message as its answer; the rest of the input is new.
     const openCall = [...live.pending.entries()].find(([, entry]) => entry.name !== APPROVE_TOOL)
     const remaining = []
     let answered = openCall === undefined
     for (const message of users) {
-      if (!answered && openCall !== undefined) {
+      if (!answered && openCall !== undefined && !isBotReply(message)) {
         const [id, pending] = openCall
         live.pending.delete(id)
         const answer = textOf(message.content)
