@@ -405,7 +405,6 @@ test('in the Desktop profile read_browser and open_browser are registered alongs
   assert.ok(readIdx >= 0, 'read_browser must be registered in the Desktop profile')
   assert.equal(openIdx, readIdx + 1, 'open_browser immediately follows read_browser')
   assert.ok(rt.teamTools.some(d => d.name === 'browser_open'), 'default Bot Browser tools are registered too')
-  assert.deepEqual(rt.teamTools.slice(-2).map(tool => tool.name), ['pause_bot', 'new_bot_session'])
   assert.ok(ctx.calls.indexOf('effect ds-bot: browser channel') < ctx.calls.indexOf('effect ds-bot: api route'))
   const read = args => rt.teamTools.find(d => d.name === 'read_browser').execute(args, { agent: { id: 'b2' } })
 

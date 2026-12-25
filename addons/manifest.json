@@ -6,9 +6,9 @@
     "tag": "v0.4.15",
     "commit": "e818174f1d48b06150989ee21239c2ed5bf05e66"
   },
-  "addonVersion": "1.15.0",
-  "packageVersion": "0.4.15-addons.1",
-  "releaseTag": "addons-v0.4.15-1.15.0",
+  "addonVersion": "1.15.1",
+  "packageVersion": "0.4.15-addons.2",
+  "releaseTag": "addons-v0.4.15-1.15.1",
   "packageName": "ds-bot",
   "nodeVersion": "24",
   "generated": ["ds-bot/client.js", "ds-bot/link.js", "ds-bot/office.js", "ds-bot/assets/deep-view-rich.js"],
